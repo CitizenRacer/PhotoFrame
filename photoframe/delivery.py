@@ -1,0 +1,85 @@
+"""Dedicated read-only tunnel origin. No management or media-list routes here."""
+import http.server
+import json
+import secrets
+import time
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization as ser
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.x509.oid import NameOID
+
+if __package__:
+    from . import server
+else:
+    import server
+
+
+def initialize(data, save):
+    # Generate on the home server so only a public CSR goes to Cloudflare.
+    # Retain identity across restarts. Never silently replace a damaged key.
+    if not (data/"frame-key.pem").exists():
+        if (data/"frame-cert.pem").exists():
+            raise RuntimeError("Missing pairing key. Restore the private backup.")
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        save("frame-key.pem", key.private_bytes(ser.Encoding.PEM, ser.PrivateFormat.PKCS8,
+                                                ser.NoEncryption()).decode())
+    if not (data/"origin-key").exists():
+        save("origin-key", secrets.token_hex(32))
+
+
+def private(data):
+    return ser.load_pem_private_key((data/"frame-key.pem").read_bytes(), None)
+
+
+def csr(data):
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "PhotoFrame")])
+    request = x509.CertificateSigningRequestBuilder().subject_name(name).sign(private(data), hashes.SHA256())
+    return request.public_bytes(ser.Encoding.PEM)
+
+
+def accept(data, pem, save):
+    # Only a leaf certificate matching this installation can be paired.
+    cert = x509.load_pem_x509_certificate(pem.encode())
+    if cert.public_key().public_numbers() != private(data).public_key().public_numbers():
+        raise ValueError("Mismatched certificate")
+    save("frame-cert.pem", cert.public_bytes(ser.Encoding.PEM).decode())
+
+
+def bundle(data):
+    # Returned exclusively through Supervisor ingress after a CSRF-checked POST.
+    return json.dumps({k: (data/name).read_text() for k, name in
+                       (("cert", "frame-cert.pem"), ("key", "frame-key.pem"),
+                        ("origin", "origin-key"))}).encode()
+
+
+class Delivery(http.server.BaseHTTPRequestHandler):
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(15)
+
+    def log_message(self, *args):
+        pass  # Never log URLs or credentials, even for malformed requests.
+
+    def reply(self, status, payload=b""):
+        self.send_response(status)
+        self.send_header("Cache-Control", "private, no-store, no-transform")
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def do_GET(self):
+        # Cloudflare enforces the pinned mTLS identity. A second independent
+        # secret protects against direct requests from other add-ons.
+        routes = {"/v1/current": 0, "/v1/next": 1}
+        if self.path not in routes:
+            return self.reply(404)
+        tokens = self.headers.get_all("Authorization", [])
+        if (len(tokens) != 1 or not self.server.secret or not secrets.compare_digest(
+                tokens[0].encode(), b"Bearer "+self.server.secret.encode())):
+            return self.reply(403)
+        try:
+            body = server.packet(self.server.folder, int(time.time()), routes[self.path])
+        except (OSError, ValueError):
+            body = b""
+        self.reply(200 if body else 503, body)

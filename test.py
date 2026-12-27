@@ -296,3 +296,33 @@ assert "--state=/data/tailscaled.state " in startup
 assert "--statedir=/data/tailscale " in startup
 assert "/data/tailscale " in startup.split("tailscaled --", 1)[0]
 print("PASS: persistent Tailscale state paths")
+
+# The tunnel can never route to the setup page, even with a valid origin key.
+from photoframe import delivery
+import http.client
+import secrets
+from cryptography import x509
+
+with tempfile.TemporaryDirectory() as directory:
+    ui.DATA = Path(directory)
+    delivery.initialize(ui.DATA, ui.save)
+    assert x509.load_pem_x509_csr(delivery.csr(ui.DATA)).is_signature_valid
+    with delivery.http.server.HTTPServer(("127.0.0.1", 0), delivery.Delivery) as origin:
+        origin.folder = ui.DATA
+        origin.secret = secrets.token_hex(32)
+        threading.Thread(target=origin.serve_forever, daemon=True).start()
+        def request(path, credential=""):
+            client = http.client.HTTPConnection(*origin.server_address, timeout=10)
+            client.request("GET", path, headers={"Authorization": "Bearer "+credential})
+            response = client.getresponse()
+            assert "no-store" in response.getheader("Cache-Control")
+            return response.status, response.read()
+        assert request("/v1/current")[0] == 403
+        assert request("/pairing", origin.secret)[0] == 404
+        assert request("/v1/current", origin.secret)[0] == 503
+        Image.new("RGB", (90, 120), "red").save(ui.DATA/"test.png")
+        for route in ("/v1/current", "/v1/next"):
+            code, data = request(route, origin.secret)
+            assert code == 200 and data[:4] == b"PF01" and len(data) == 960012
+        origin.shutdown()
+print("PASS origin authentication, route isolation, pairing CSR and both packets")

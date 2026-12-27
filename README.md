@@ -2,6 +2,12 @@
 
 `main` is the authoritative branch for development, documentation and releases. The standalone ESPHome firmware is the primary implementation. The original Home Assistant implementation remains available below.
 
+## Home Assistant and Cloudflare mTLS
+
+The primary photo source is the Home Assistant app. It keeps the Google Photos shared link at home, synchronizes portraits hourly and renders the panel’s six colors. The dedicated tunnel origin serves only `GET /v1/current` and `GET /v1/next` on internal port 8100. Never route the tunnel to the management UI on 8099. Use Cloudflare mTLS with a non-revoked, pinned device certificate, plus the separate origin credential checked by the app. Keep the pairing download, backups and private keys out of Git. The gallery and exclusions remain available through Home Assistant ingress.
+
+For enrollment use **Cloudflare mTLS** in the app. Download the certificate request, issue a Cloudflare client certificate for that request, allowlist its SHA-256 fingerprint on the photo hostname and paste only the public PEM certificate into the app. Download the private USB pairing file on a trusted computer. The original Tailscale listener is independent and needs no enrollment for this transport.
+
 ## Standalone ESPHome firmware (experimental)
 
 **Access prerequisite** — Google requires [Google Photos Partner Program acceptance](https://developers.google.com/photos/partner-program/overview) for the Ambient API. Check eligibility before configuring OAuth or buying hardware for this integration. In our live test, production OAuth succeeded but device registration returned HTTP 403 and directed us to the partner program. No live album or JPEG retrieval was possible. Publishing an OAuth app alone does not grant this access. The [original Home Assistant version](#original-home-assistant-version) uses a different, unofficial source.

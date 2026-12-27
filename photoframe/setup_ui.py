@@ -2,6 +2,7 @@
 import http.server
 import html as markup
 import ota
+import delivery
 import gallery
 from email.parser import BytesParser
 from email.policy import default
@@ -151,11 +152,20 @@ class Setup(http.server.BaseHTTPRequestHandler):
         padding:1em;color:#193342;background:#f4f8fa}}input,button{{padding:.7em;font:inherit}}
         input[type=password]{{width:92%}}button{{background:#146258;color:white;border:0;
         border-radius:.4em}}label{{display:block;margin:1em 0}}</style>
-        <h1>PhotoFrame</h1><p>Home Assistant app · 0.4.4</p><p>Synthetic portrait conversion and checksum passed.</p>
+        <h1>PhotoFrame</h1><p>Home Assistant app · 0.5.0</p><p>Synthetic portrait conversion and checksum passed.</p>
         <p>Portraits cached: {count}<br>{status['sync']}<br>{status['vpn']}</p>
         <p><a style="display:inline-block;padding:.75em 1em;background:#146258;color:white;
         border-radius:.5em;text-decoration:none" href="gallery-1">Browse cached photos →</a></p>
-        <section><h2>Frame firmware</h2>
+        <section><h2>Cloudflare mTLS</h2>
+        <p>Pairing certificate {"installed" if (DATA/"frame-cert.pem").is_file() else "pending"}.
+        <a href="frame.csr">Download certificate request</a></p>
+        <form method="post" action="certificate"><input type="hidden" name="csrf" value="{TOKEN}">
+        <textarea name="cert" placeholder="Cloudflare client certificate (PEM)" required></textarea>
+        <button>Install certificate</button></form>
+        <form method="post" action="pairing"><input type="hidden" name="csrf" value="{TOKEN}">
+        <p>Keep the pairing file private. It contains the device key. Delete it after USB setup.</p>
+        <button>Download USB pairing file</button></form></section>
+        <section><h2>Legacy Tailscale firmware</h2>
         <p>Last reported version: {last}<br>Staged release: {release or "None"}</p>
         <p>Updates install on the next scheduled wake. Use a trusted PhotoFrame OTA .bin file.</p>
         <form method="post" enctype="multipart/form-data">
@@ -183,6 +193,8 @@ class Setup(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         route = self.path.split("?", 1)[0].lstrip("/")
+        if route == "frame.csr":
+            return self.attachment("frame.csr", delivery.csr(DATA))
         if not route:
             return self.page()
         try:
@@ -199,6 +211,15 @@ class Setup(http.server.BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def attachment(self, name, body):
+        self.send_response(200)
+        self.send_header("Content-Disposition", 'attachment; filename="'+name+'"')
+        self.send_header("Cache-Control", "private, no-store")
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
 
@@ -227,6 +248,13 @@ class Setup(http.server.BaseHTTPRequestHandler):
             fields = parse_qs(self.rfile.read(size).decode(), max_num_fields=gallery.PAGE+3)
             if not secrets.compare_digest(fields["csrf"][0], TOKEN):
                 raise ValueError()
+            if self.path == "/certificate":
+                delivery.accept(DATA, fields["cert"][0], save)
+                return self.page("Certificate installed.")
+            if self.path == "/pairing":
+                if not (DATA/"frame-cert.pem").exists():
+                    return self.page("Install the matching certificate first.")
+                return self.attachment("PhotoFrame-pairing.json", delivery.bundle(DATA))
             if self.path.split("?", 1)[0] == "/curate":
                 # Accept only IDs from the managed photo catalog, never paths.
                 files = gallery.catalog(CACHE)
@@ -278,6 +306,13 @@ class Ingress(http.server.ThreadingHTTPServer):
 
 if __name__ == "__main__":
     self_test()
+    delivery.initialize(DATA, save)
+    # Serialize image processing to bound RAM. Only the tunnel can route
+    # external traffic here. Supervisor ingress remains on a separate port.
+    origin = http.server.HTTPServer(("0.0.0.0", 8100), delivery.Delivery)
+    origin.secret = (DATA/"origin-key").read_text()
+    origin.folder = CACHE
+    threading.Thread(target=origin.serve_forever, daemon=True).start()
     for task in (refresh, network):
         threading.Thread(target=task, daemon=True).start()
     Ingress(("0.0.0.0", 8099), Setup).serve_forever()

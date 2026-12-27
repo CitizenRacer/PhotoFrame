@@ -1,3 +1,8 @@
+## 0.5.0
+
+- Add a dedicated internal photo listener on 8100, with a separate origin credential. No host port is published.
+- Generate a private key on the server and export a USB pairing file through authenticated ingress. Keep existing gallery and legacy transport settings.
+
 ## 0.4.4
 
 - Persist Tailnet Lock and local Tailscale profile data across app restarts. Existing installations retain their node identity. No frame firmware update is required.
