@@ -1,5 +1,6 @@
 #include "receiver.h"
 #include <stdio.h>
+// Short reads simulate TCP fragmentation across row and packet boundaries.
 static int fragmented(void *ctx, uint8_t *p, size_t n) {
     return (int)fread(p, 1, n > 317 ? 317 : n, ctx);
 }

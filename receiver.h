@@ -6,6 +6,7 @@
 #define FRAME_BYTES 960000u
 typedef int (*read_fn)(void *, uint8_t *, size_t);
 
+// A short TCP read is normal. Reject EOF or timeout before the declared length.
 static inline bool read_exact(read_fn read_some, void *ctx, uint8_t *p, size_t n) {
     while (n) {
         int got = read_some(ctx, p, n > 4096 ? 4096 : n);

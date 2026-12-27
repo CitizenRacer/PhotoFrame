@@ -3,9 +3,10 @@ import subprocess
 import tempfile
 import threading
 from pathlib import Path
-import server
+from photoframe import server
 from PIL import Image
 
+# Exercise the actual C decoder with synthetic images and a real loopback socket.
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
     exe = root / "check"
@@ -31,6 +32,63 @@ with tempfile.TemporaryDirectory() as tmp:
     assert not accepted(data[:-1])
     assert not accepted(data[:-1] + b"\x00")
     assert not accepted(b"FAIL" + data[4:])
-    Image.new("RGB", (10, 10), "white").save(root / "b.png")
+    Image.new("RGB", (10, 12), "white").save(root / "b.png")
     assert server.packet(root, 10800)[12:] == b"\x11" * 960000
     print("PASS: loopback, ink codes, fragmented reads, truncation, CRC, magic, rotation, empty album")
+
+# Simulate the shared-album transport without any real media, tokens or requests.
+from photoframe import album
+from io import BytesIO
+import json
+
+
+def jpeg(size, orientation=1):
+    """Generate JPEG bytes with camera orientation but no identifying metadata."""
+    output = BytesIO()
+    exif = Image.Exif()
+    exif[274] = orientation
+    Image.new("RGB", size, "blue").save(output, format="JPEG", exif=exif)
+    return output.getvalue()
+
+
+def fixture(url, data=None):
+    """Exercise first page, duplicate reference, pagination and downloaded bytes."""
+    base = "https://" + album.MEDIA + "/pw/"
+    if data:
+        result = [None, [[0, [base + "square"]], [0, [base + "upright"]]], None]
+        return url, json.dumps([["wrb.fr", "snAcKc", json.dumps(result)]]).encode()
+    if urlsplit(url).hostname == album.SHORT:
+        text = ('"FdrFJe":"123" boq_photosuiserver_test "AH_uQ' + 'x'*21 +
+                '" ' + base + 'upright ' + base + 'wide')
+        return "https://" + album.PHOTO + "/share/fixture", text.encode()
+    name = url.split("/")[-1].split("=")[0]
+    return url, {"square": jpeg((30, 30)), "wide": jpeg((40, 30)),
+                 "upright": jpeg((40, 30), 6)}[name]
+
+
+from urllib.parse import urlsplit
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    # Directly supplied files must also obey the post-EXIF portrait rule.
+    (root / "wide.jpg").write_bytes(jpeg((40, 30)))
+    (root / "square.jpg").write_bytes(jpeg((40, 40)))
+    (root / "rotated.jpg").write_bytes(jpeg((30, 40), 8))
+    assert not server.packet(root, 0)
+    secret = "https://" + album.SHORT + "/fixture"
+    album.sync(root, secret, fixture)
+    cached = list(root.glob("*.skip"))
+    assert len(cached) == 2
+    assert len(server.packet(root, 0)) == 960012
+    # No second download for cached media. Network failures leave files intact.
+    def cached_only(url, data=None):
+        assert urlsplit(url).hostname != album.MEDIA
+        return fixture(url, data)
+    album.sync(root, secret, cached_only)
+    try:
+        album.sync(root, secret, lambda *_: ("https://untrusted.invalid/", b""))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("untrusted album target accepted")
+    assert len(server.packet(root, 0)) == 960012
+    print("PASS: EXIF, portrait only, pagination, cache reuse, blocked destination, retention")
