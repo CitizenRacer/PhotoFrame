@@ -186,7 +186,9 @@ class Setup(http.server.BaseHTTPRequestHandler):
         if not route:
             return self.page()
         try:
-            mime, body = gallery.view(route, CACHE)
+            history = album.exclusions(CACHE)
+            mime, body = gallery.view(route, CACHE, TOKEN, sum(map(len, history)),
+                                      len(history[-1]) if history else 0)
         except (KeyError, ValueError, OSError):
             # A sync can remove a photo between opening the grid and tapping it.
             return self.send_error(404, "Photo unavailable")
@@ -222,9 +224,27 @@ class Setup(http.server.BaseHTTPRequestHandler):
                 return self.page("Staged firmware " + release + " for the next wake.")
             if not 0 < size <= 8192:
                 raise ValueError()
-            fields = parse_qs(self.rfile.read(size).decode(), max_num_fields=5)
+            fields = parse_qs(self.rfile.read(size).decode(), max_num_fields=gallery.PAGE+3)
             if not secrets.compare_digest(fields["csrf"][0], TOKEN):
                 raise ValueError()
+            if self.path.split("?", 1)[0] == "/curate":
+                # Accept only IDs from the managed photo catalog, never paths.
+                files = gallery.catalog(CACHE)
+                page = max(1, int(fields["page"][0]))
+                if "undo" in fields:
+                    album.edit(CACHE, undo=True)
+                    sync_now.set()
+                elif fields.get("photo"):
+                    selected = set(fields["photo"])
+                    if len(selected) > gallery.PAGE or not selected.issubset(files):
+                        return self.send_error(409, "Gallery changed. Refresh and retry.")
+                    album.edit(CACHE, [files[key] for key in selected])
+                count = len(gallery.catalog(CACHE))
+                page = min(page, max(1, (count+gallery.PAGE-1)//gallery.PAGE))
+                self.send_response(303)
+                self.send_header("Location", f"gallery-{page}")
+                self.end_headers()
+                return
             if "cancel" in fields:
                 (DATA / "release.bin").unlink(missing_ok=True)
                 return self.page("Staged release cleared.")

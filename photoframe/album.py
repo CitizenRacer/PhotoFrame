@@ -5,6 +5,7 @@ import json
 import os
 import re
 import time
+import threading
 from http.cookiejar import CookieJar
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs, urlencode
@@ -92,6 +93,42 @@ def entries(secret, fetch):
         token = result[2]
 
 
+# Serialize exclusion changes with the last step of image publication. Network
+# requests never hold this lock, so a slow download cannot block the gallery.
+changes = threading.RLock()
+
+
+def exclusions(folder):
+    """Newest batch last. Store digests only, never photos or source links."""
+    path = folder / ".excluded.json"
+    return json.loads(path.read_text()) if path.exists() else []
+
+
+def excluded(folder, stem, digest=None):
+    # A Google media reference can change. Match identical JPEG bytes too.
+    return any(stem in batch or (digest and digest in batch.values())
+               for batch in exclusions(folder))
+
+
+def edit(folder, paths=(), undo=False):
+    """Persist the exclusion before unlinking, so a restart cannot undo it."""
+    with changes:
+        history = exclusions(folder)
+        if undo:
+            if history:
+                history.pop()
+        else:
+            batch = {p.stem: hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
+            if not batch:
+                raise ValueError("No selection")
+            history.append(batch)
+        tmp = folder / ".excluded.tmp"
+        tmp.write_text(json.dumps(history))
+        tmp.replace(folder / ".excluded.json")
+        for path in paths:
+            path.unlink(missing_ok=True)
+
+
 def sync(folder, secret, fetch):
     """Cache normalized portraits atomically. Mark skipped images to save bandwidth."""
     urls = dict.fromkeys(entries(secret, fetch))
@@ -103,6 +140,9 @@ def sync(folder, secret, fetch):
         target = folder / (stem + ".jpg")
         skipped = target.with_suffix(".skip")
         keep.update((target, skipped))
+        if excluded(folder, stem):
+            target.unlink(missing_ok=True)
+            continue
         if target.exists() or skipped.exists():
             continue
         # Ask Google for a bounded rendition without cropping. Never use a
@@ -117,7 +157,11 @@ def sync(folder, secret, fetch):
                 continue
             tmp = target.with_suffix(".part")
             upright.convert("RGB").save(tmp, "JPEG", quality=94)
-            tmp.replace(target)
+            with changes:
+                if excluded(folder, stem, hashlib.sha256(tmp.read_bytes()).hexdigest()):
+                    tmp.unlink()
+                else:
+                    tmp.replace(target)
     # Only prune managed cache entries after the entire sync succeeded.
     for path in folder.iterdir():
         if path not in keep and re.fullmatch(r"[a-f0-9]{64}\.(jpg|skip)", path.name):

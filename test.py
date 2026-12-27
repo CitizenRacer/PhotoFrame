@@ -245,3 +245,39 @@ with tempfile.TemporaryDirectory() as tmp:
             continue
         raise AssertionError("Invalid gallery route accepted")
     print("PASS: gallery pagination, image sizes, metadata and path isolation")
+
+# Exercise removal and undo over the same HTTP path as the gallery. Never
+# modify the live album or any real photos during a test.
+with tempfile.TemporaryDirectory() as tmp:
+    ui.CACHE = root = Path(tmp)
+    album.sync(root, secret, fixture)
+    original = next(root.glob("*.jpg"))
+    second = root / ("b"*64 + ".jpg")
+    second.write_bytes(jpeg((40, 50)))
+    keys = list(gallery.catalog(root))
+    with ui.http.server.HTTPServer(("127.0.0.1", 0), ui.Setup) as web:
+        def curate(**fields):
+            worker = threading.Thread(target=web.handle_request)
+            worker.start()
+            conn = http.client.HTTPConnection(*web.server_address, timeout=5)
+            body = urlencode({"page": "1", "csrf": ui.TOKEN, **fields}, doseq=True)
+            conn.request("POST", "/curate", body)
+            response = conn.getresponse()
+            response.read()
+            conn.close()
+            worker.join()
+            return response.status
+
+        assert curate(photo=["../private"]) == 409
+        assert curate(photo=keys, csrf="invalid") != 303
+        assert len(gallery.catalog(root)) == 2
+        assert curate(photo=keys) == 303
+        assert not gallery.catalog(root)
+        album.sync(root, secret, cached_only)
+        assert not gallery.catalog(root)
+        assert curate(undo="1") == 303 and ui.sync_now.is_set()
+        album.sync(root, secret, fixture)
+        assert original.exists() and not album.exclusions(root)
+        assert curate(photo=[next(iter(gallery.catalog(root)))]) == 303
+        assert not original.exists()
+    print("PASS: bulk and individual removal, sync exclusion, undo and invalid requests")
