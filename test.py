@@ -281,3 +281,11 @@ with tempfile.TemporaryDirectory() as tmp:
         assert curate(photo=[next(iter(gallery.catalog(root)))]) == 303
         assert not original.exists()
     print("PASS: bulk and individual removal, sync exclusion, undo and invalid requests")
+
+# Keep the running page and release notes aligned with Supervisor's manifest.
+import re
+app_dir = Path(__file__).parent / "photoframe"
+app_version = re.search(r'^version: "([^"]+)"', (app_dir / "config.yaml").read_text(), re.M)[1]
+assert f"Home Assistant app · {app_version}</p>" in (app_dir / "setup_ui.py").read_text()
+assert (app_dir / "CHANGELOG.md").read_text().startswith("## " + app_version + "\n")
+print("PASS: app version and release notes")

@@ -31,6 +31,10 @@ Example Tailscale grant to merge into an existing policy after defining tag owne
 {"grants":[{"src":["tag:photo-frame"],"dst":["tag:photo-server"],"ip":["tcp:8080"]}]}
 ```
 
+## Home Assistant app updates
+
+The PhotoFrame web UI displays the running app version under the title. This is separate from the frame firmware version. Use Settings → System → Updates to install app releases. If the UI offers a version already running, choose **Check for updates** to refresh the listing before retrying. See [app release notes](photoframe/CHANGELOG.md).
+
 ## Browse cached photos
 
 Open the PhotoFrame app in Home Assistant, select **Open Web UI**, then **Browse cached photos**. The gallery shows the home server’s portrait cache in rotation order, 24 per page. Tap a thumbnail for a larger photo and use Previous or Next to move between photos. The gallery does not report which images are stored on the physical frame. Anyone with access to the app UI can view these images. The app re-encodes images without EXIF metadata and serves them through authenticated ingress only. No firmware update is needed.
