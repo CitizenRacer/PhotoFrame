@@ -14,3 +14,9 @@
 ## Home Assistant releases
 
 Keep the app manifest, running version label and changelog in sync. For authorized deployments, refresh the Home Assistant update list, install through the PhotoFrame update entity, then verify Supervisor, the running web page and the entity all report the same installed version. If a stale notification remains, refresh the update list and recheck before retrying any install.
+
+## Post-deployment log review
+
+After every deployment, including restarts, upgrades and rollbacks, inspect the affected app or device logs from the deployment onward. For Home Assistant, also check relevant Supervisor and Core errors. Verify that startup completes and the affected functions recover. Distinguish transient startup messages from recurring warnings and errors. Assess whether each finding needs a fix and explain any unresolved impact.
+
+Fix issues within the authorized scope, then repeat the health checks and log review after redeployment. Report what was verified, what still needs attention and any logs that were unavailable. Never include secrets or private media in diagnostics or reports.
