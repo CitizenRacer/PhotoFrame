@@ -1,0 +1,8 @@
+*
+!/.gitignore
+!/README.md
+!/server.py
+!/requirements.txt
+!/receiver.h
+!/test.py
+!/check.c
