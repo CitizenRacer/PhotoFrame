@@ -5,7 +5,7 @@ import secrets
 import time
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization as ser
-from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
 if __package__:
@@ -17,23 +17,36 @@ else:
 def initialize(data, save):
     # Generate on the home server so only a public CSR goes to Cloudflare.
     # Retain identity across restarts. Never silently replace a damaged key.
-    if not (data/"frame-key.pem").exists():
-        if (data/"frame-cert.pem").exists():
+    if not (data/"frame-p384-key.pem").exists():
+        if (data/"frame-p384-cert.pem").exists():
             raise RuntimeError("Missing pairing key. Restore the private backup.")
-        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-        save("frame-key.pem", key.private_bytes(ser.Encoding.PEM, ser.PrivateFormat.PKCS8,
+        key = ec.generate_private_key(ec.SECP384R1())
+        save("frame-p384-key.pem", key.private_bytes(ser.Encoding.PEM, ser.PrivateFormat.PKCS8,
                                                 ser.NoEncryption()).decode())
     if not (data/"origin-key").exists():
         save("origin-key", secrets.token_hex(32))
 
 
+def active(data):
+    # Use the previous pair until the matching new certificate is installed.
+    # One prefix per read prevents mixed credentials during a rotation.
+    if (data/"frame-p384-cert.pem").is_file():
+        return "frame-p384"
+    if (data/"frame-cert.pem").is_file():
+        return "frame"
+    return None
+
+
 def private(data):
-    return ser.load_pem_private_key((data/"frame-key.pem").read_bytes(), None)
+    key = ser.load_pem_private_key((data/"frame-p384-key.pem").read_bytes(), None)
+    if not isinstance(key, ec.EllipticCurvePrivateKey) or not isinstance(key.curve, ec.SECP384R1):
+        raise ValueError("Expected a P-384 device key")
+    return key
 
 
 def csr(data):
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "PhotoFrame")])
-    request = x509.CertificateSigningRequestBuilder().subject_name(name).sign(private(data), hashes.SHA256())
+    request = x509.CertificateSigningRequestBuilder().subject_name(name).sign(private(data), hashes.SHA384())
     return request.public_bytes(ser.Encoding.PEM)
 
 
@@ -42,13 +55,14 @@ def accept(data, pem, save):
     cert = x509.load_pem_x509_certificate(pem.encode())
     if cert.public_key().public_numbers() != private(data).public_key().public_numbers():
         raise ValueError("Mismatched certificate")
-    save("frame-cert.pem", cert.public_bytes(ser.Encoding.PEM).decode())
+    save("frame-p384-cert.pem", cert.public_bytes(ser.Encoding.PEM).decode())
 
 
 def bundle(data):
     # Returned exclusively through Supervisor ingress after a CSRF-checked POST.
+    prefix = active(data)
     return json.dumps({k: (data/name).read_text() for k, name in
-                       (("cert", "frame-cert.pem"), ("key", "frame-key.pem"),
+                       (("cert", prefix+"-cert.pem"), ("key", prefix+"-key.pem"),
                         ("origin", "origin-key"))}).encode()
 
 
@@ -101,7 +115,8 @@ def _probe_slot(data, slot):
     import ssl
     import zlib
     context = ssl.create_default_context()
-    context.load_cert_chain(data/"frame-cert.pem", data/"frame-key.pem")
+    prefix = active(data)
+    context.load_cert_chain(data/(prefix+"-cert.pem"), data/(prefix+"-key.pem"))
     client = http.client.HTTPSConnection("frame-api.koz2.net", context=context, timeout=25)
     try:
         secret = (data/"origin-key").read_text()

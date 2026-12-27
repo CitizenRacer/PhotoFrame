@@ -1,3 +1,7 @@
+## 0.5.4
+
+- Generate ECDSA P-384 client keys and SHA-384 certificate requests. Existing installations retain their previous pairing until a matching certificate is installed. Firmware signing is unchanged.
+
 ## 0.5.3
 
 - Simplify the app to album sync, gallery management and Cloudflare mTLS. Remove the old VPN service and firmware upload form. Signed updates come from GitHub.

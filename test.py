@@ -225,7 +225,34 @@ with tempfile.TemporaryDirectory() as directory:
     exe = ui.DATA / "check"
     subprocess.run(["cc", "-std=c11", "check.c", "-o", exe], check=True)
     delivery.initialize(ui.DATA, ui.save)
-    assert x509.load_pem_x509_csr(delivery.csr(ui.DATA)).is_signature_valid
+    request = x509.load_pem_x509_csr(delivery.csr(ui.DATA))
+    assert request.is_signature_valid and request.public_key().curve.name == "secp384r1"
+    assert request.signature_hash_algorithm.name == "sha384"
+    # A previous installation stays usable during enrollment. The new key
+    # survives restarts, and pairing switches only after a matching leaf arrives.
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from datetime import timezone, timedelta
+    now = datetime.now(timezone.utc)
+    ui.save("frame-cert.pem", "previous")
+    ui.save("frame-key.pem", "previous")
+    delivery.initialize(ui.DATA, ui.save)
+    assert delivery.active(ui.DATA) == "frame"
+    assert request.public_key() == delivery.private(ui.DATA).public_key()
+    def leaf(key):
+        return (x509.CertificateBuilder().subject_name(request.subject).issuer_name(request.subject)
+                .public_key(key.public_key()).serial_number(1).not_valid_before(now)
+                .not_valid_after(now+timedelta(days=1)).sign(key, hashes.SHA384())
+                .public_bytes(serialization.Encoding.PEM).decode())
+    try:
+        delivery.accept(ui.DATA, leaf(ec.generate_private_key(ec.SECP384R1())), ui.save)
+        raise AssertionError("Mismatched key accepted")
+    except ValueError:
+        assert delivery.active(ui.DATA) == "frame"
+    pem = leaf(delivery.private(ui.DATA))
+    delivery.accept(ui.DATA, pem, ui.save)
+    assert json.loads(delivery.bundle(ui.DATA))["cert"] == pem
+    print("PASS P-384 request, upgrade, key persistence, mismatch rejection and pairing")
     with delivery.http.server.HTTPServer(("127.0.0.1", 0), delivery.Delivery) as origin:
         origin.folder = ui.DATA
         origin.secret = secrets.token_hex(32)

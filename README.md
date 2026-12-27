@@ -8,7 +8,9 @@
 
 The primary photo source is the Home Assistant app. It keeps the Google Photos shared link at home, synchronizes portraits hourly and renders the panel’s six colors. The dedicated tunnel origin serves only `GET /v1/current` and `GET /v1/next` on internal port 8100. Never route the tunnel to the management UI on 8099. Use Cloudflare mTLS with a non-revoked, pinned device certificate, plus the separate origin credential checked by the app. Keep the pairing download, backups and private keys out of Git. The gallery and exclusions remain available through Home Assistant ingress.
 
-For enrollment use **Cloudflare mTLS** in the app. Download the certificate request, issue a Cloudflare client certificate for that request, allowlist its SHA-256 fingerprint on the photo hostname and paste only the public PEM certificate into the app. Use **Test secure delivery** to verify the tunnel from Home Assistant. Download the private USB pairing file on a trusted computer. The Home Assistant app uses only the dedicated photo service. Signed firmware updates are delivered separately via GitHub.
+For enrollment use **Cloudflare mTLS** in the app. Download the ECDSA P-384 certificate request, issue a Cloudflare client certificate for that request, allowlist its SHA-256 fingerprint on the photo hostname and paste only the public PEM certificate into the app. Use **Test secure delivery** to verify the tunnel from Home Assistant. Download the private USB pairing file on a trusted computer. The Home Assistant app uses only the dedicated photo service. Signed firmware updates are delivered separately via GitHub.
+
+**Certificate rotation** — App 0.5.4 generates a separate P-384 key on the server. Keep the old fingerprint allowed until the new certificate is installed and tested, then remove the old pin and revoke its certificate. Download a fresh pairing file and provision over USB. The SHA-256 fingerprint pin and RSA-3072 firmware signing key are independent of the client key curve.
 
 ### Prepare the frame
 

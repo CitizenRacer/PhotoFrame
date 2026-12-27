@@ -78,13 +78,13 @@ class Setup(http.server.BaseHTTPRequestHandler):
         padding:1em;color:#193342;background:#f4f8fa}}input,button{{padding:.7em;font:inherit}}
         input[type=password]{{width:92%}}button{{background:#146258;color:white;border:0;
         border-radius:.4em}}label{{display:block;margin:1em 0}}</style>
-        <h1><img src="icon.png" width="48" height="48" alt="" style="vertical-align:middle;border-radius:10px"> PhotoFrame</h1><p>Home Assistant app · 0.5.3</p><p>Synthetic portrait conversion and checksum passed.</p>
+        <h1><img src="icon.png" width="48" height="48" alt="" style="vertical-align:middle;border-radius:10px"> PhotoFrame</h1><p>Home Assistant app · 0.5.4</p><p>Synthetic portrait conversion and checksum passed.</p>
         <p>Portraits cached: {count}<br>{status['sync']}</p>
         <p><a style="display:inline-block;padding:.75em 1em;background:#146258;color:white;
         border-radius:.5em;text-decoration:none" href="gallery-1">Browse cached photos →</a></p>
         <section><h2>Cloudflare mTLS</h2>
-        <p>Pairing certificate {"installed" if (DATA/"frame-cert.pem").is_file() else "pending"}.
-        <a href="frame.csr">Download certificate request</a></p>
+        <p>Pairing certificate {"installed (P-384)" if delivery.active(DATA) == "frame-p384" else "installed (legacy)" if delivery.active(DATA) else "pending"}.
+        <a href="frame.csr">Download P-384 certificate request</a></p>
         <form method="post" action="certificate"><input type="hidden" name="csrf" value="{TOKEN}">
         <textarea name="cert" placeholder="Cloudflare client certificate (PEM)" required></textarea>
         <button>Install certificate</button></form>
@@ -163,7 +163,7 @@ class Setup(http.server.BaseHTTPRequestHandler):
                 delivery.accept(DATA, fields["cert"][0], save)
                 return self.page("Certificate installed.")
             if self.path == "/pairing":
-                if not (DATA/"frame-cert.pem").exists():
+                if not delivery.active(DATA):
                     return self.page("Install the matching certificate first.")
                 return self.attachment("PhotoFrame-pairing.json", delivery.bundle(DATA))
             if self.path.split("?", 1)[0] == "/curate":
