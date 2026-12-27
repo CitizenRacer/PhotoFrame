@@ -92,3 +92,28 @@ with tempfile.TemporaryDirectory() as tmp:
         raise AssertionError("untrusted album target accepted")
     assert len(server.packet(root, 0)) == 960012
     print("PASS: EXIF, portrait only, pagination, cache reuse, blocked destination, retention")
+
+# Verify the setup UI never echoes submitted fields and rejects direct clients.
+import sys
+import http.client
+from urllib.parse import urlencode
+sys.path.insert(0, str(Path(__file__).parent / "photoframe"))
+import setup_ui as ui
+with tempfile.TemporaryDirectory() as tmp:
+    ui.DATA = ui.CACHE = Path(tmp)
+    assert not ui.Ingress.verify_request(None, None, ("127.0.0.1", 1))
+    with ui.http.server.HTTPServer(("127.0.0.1", 0), ui.Setup) as web:
+        def submit(token):
+            worker = threading.Thread(target=web.handle_request)
+            worker.start()
+            conn = http.client.HTTPConnection(*web.server_address, timeout=4)
+            conn.request("POST", "/", urlencode({"csrf": token, "album": secret}))
+            body = conn.getresponse().read()
+            conn.close()
+            worker.join()
+            assert secret.encode() not in body
+        submit("invalid")
+        assert not (ui.DATA / ui.ALBUM).exists()
+        submit(ui.TOKEN)
+        assert (ui.DATA / ui.ALBUM).stat().st_mode & 0o777 == 0o600
+        print("PASS: ingress isolation, CSRF rejection, private storage, no secret echo")

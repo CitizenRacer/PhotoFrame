@@ -10,7 +10,7 @@
 
 A home server converts Google Photos portraits for the Seeed 7.09-inch Spectra 6 kit. The ESP32-S3 wakes on guest Wi-Fi, fetches one frame over Tailscale and sleeps. The server runs as a Home Assistant app or a local Python process.
 
-**Hardware validation pending.** Tested with synthetic images and compiled for ESP-IDF 5.5.2. The physical display, live Google album, Home Assistant installation and end-to-end tailnet connection still need validation.
+**Hardware validation pending.** Tested with synthetic images and compiled for ESP-IDF 5.5.2. The physical display, live Google album and end-to-end tailnet connection still need validation.
 
 ## Requirements for every commit
 
@@ -21,11 +21,9 @@ A home server converts Google Photos portraits for the Seeed 7.09-inch Spectra 6
 
 1. In Tailscale, define tags for the server and frame. Limit the frame to the server on TCP 8080. Remove any broader rules that grant other devices access to the server, or the frame access to other resources. Only this policy authenticates clients. No public port, subnet router or Funnel is needed. Use an isolated test tailnet if unsure.
 2. In Home Assistant, open Settings → Apps → App store → Repositories. Add `https://github.com/CitizenRacer/PhotoFrame`. Install PhotoFrame on amd64 or aarch64. The build installs Pillow from `photoframe/requirements.txt`.
-3. On the home server, use the app's configuration directory under `/addon_configs/<repository-id>_photoframe/`. Create two plain text files directly there, each containing a single value. Restrict access to the files and backups.
-   - `GOOGLE_PHOTOS_ALBUM_URL` holds the shared album link.
-   - `TS_AUTHKEY` holds a one-use, non-ephemeral Tailscale auth key tagged for the server.
-4. Start the app. Check the log for the Tailscale IPv4 address and successful sync. Delete the server key file after enrollment. The app keeps its node state and local photo cache under persistent `/data`. For re-enrollment supply a fresh key.
-5. Check in the Tailscale admin console that only the frame can connect to the server port. Enable Serve on the tailnet if prompted. Confirm that workplace policy permits personal VPN devices.
+3. Start the app and select **Open Web UI**. The private Home Assistant ingress page runs a synthetic portrait conversion and checksum test before accepting settings. Enter the album link in the masked field and select **Save and sync**. Refresh status to check the portrait count. No frame or Tailscale key is needed for this step.
+4. Only after verifying the Tailscale policy, enter a one-use non-ephemeral server key tagged for the server, confirm the restriction and save. Refresh for the server IPv4 address. The app removes its local key file after enrollment. Restart after entering a replacement key for an already connected node.
+5. The app stores credentials, Tailscale state and photos under private persistent `/data`. Protect backups. Existing installations can still use read-only files named `GOOGLE_PHOTOS_ALBUM_URL` and `TS_AUTHKEY` under the app configuration directory. Remove any manually created key file after enrollment. UI values take precedence. Enable Serve on the tailnet if prompted. Confirm that workplace policy permits personal VPN devices.
 
 Example Tailscale grant to merge into an existing policy after defining tag owners:
 

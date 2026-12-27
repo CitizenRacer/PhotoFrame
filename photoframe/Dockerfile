@@ -6,5 +6,5 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 # Never copy runtime state, photos, or extra files into the image.
-COPY run.sh server.py album.py ./
+COPY run.sh server.py album.py setup_ui.py ./
 ENTRYPOINT ["/bin/sh", "/app/run.sh"]
