@@ -142,3 +142,14 @@ with tempfile.TemporaryDirectory() as tmp:
                     "cache_test.c", "-o", exe], check=True)
     subprocess.run([exe], check=True)
     print("PASS: flash cycling, corruption, interrupted writes, firmware DST timer")
+
+# A login link must be local to the expected Tailscale approval endpoint.
+from unittest.mock import patch
+with tempfile.TemporaryDirectory() as tmp:
+    ui.DATA = Path(tmp)
+    (ui.DATA / "login").touch()
+    with patch.object(ui, "ts", return_value='{"AuthURL":"https://invalid.example/a/test"}'):
+        assert "href=" not in ui.login_link()
+    with patch.object(ui, "ts", return_value='{"AuthURL":"https://login.tailscale.com/a/fixture"}'):
+        assert "Authorize photo-server" in ui.login_link()
+    print("PASS: device approval origin validation")

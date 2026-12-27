@@ -1,6 +1,8 @@
-"""Supervisor-only setup and diagnostics. No secrets are ever returned to a client."""
+"""Supervisor-only setup and diagnostics. Stored credentials are write-only."""
 import http.server
 import ipaddress
+import json
+import re
 import secrets
 import socketserver
 import subprocess
@@ -75,19 +77,43 @@ def ts(*args):
                           timeout=75, text=True).stdout
 
 
+def login_link():
+    """Show only the official device approval page, inside authenticated ingress."""
+    if not (DATA / "login").exists():
+        return ""
+    try:
+        target = json.loads(ts("status", "--json")).get("AuthURL", "")
+        if re.fullmatch(r"https://login[.]tailscale[.]com/a/[A-Za-z0-9_-]+", target):
+            return ('<p><a target="_blank" rel="noopener noreferrer" href="' +
+                    target + '">Authorize photo-server in Tailscale</a></p>')
+    except Exception:
+        pass
+    return "<p>Waiting for Tailscale. Refresh status shortly.</p>"
+
+
 def network():
-    """Never start the TCP listener until a server key or saved identity exists."""
+    """Never start the TCP listener until enrollment completes."""
     enabled = DATA / "enrolled"
+    login = DATA / "login"
     while True:
         enroll.clear()
         key = location(KEY)
-        if key.is_file() or enabled.exists():
+        if key.is_file() or enabled.exists() or login.exists():
             try:
                 status["vpn"] = "Connecting"
                 args = ["up", "--hostname=photo-server", "--accept-dns=false", "--timeout=60s"]
                 if key.is_file() and (not enabled.exists() or key.parent == DATA):
                     args.append("--auth-key=file:" + str(key))
-                ts(*args)
+                elif login.exists() or (DATA / "tagged").exists():
+                    # The admin approves the device directly in Tailscale.
+                    # Keep the tag on subsequent boots to preserve identity.
+                    args.append("--advertise-tags=tag:photo-server")
+                    args[3] = "--timeout=10m"
+                subprocess.run(["tailscale", *args], capture_output=True,
+                               check=True, timeout=615)
+                if login.exists():
+                    (DATA / "tagged").touch()
+                    login.unlink(missing_ok=True)
                 ip = ipaddress.IPv4Address(ts("ip", "-4").strip())
                 enabled.touch()
                 (DATA / KEY).unlink(missing_ok=True)
@@ -98,6 +124,9 @@ def network():
                     service.serve_forever()
             except Exception:
                 status["vpn"] = "Connection failed. Check enrollment and Serve permissions."
+        # Do not generate a sequence of fresh login URLs when nobody is present.
+        if status["vpn"].startswith("Connection failed"):
+            login.unlink(missing_ok=True)
         enroll.wait(120)
 
 
@@ -115,12 +144,14 @@ class Setup(http.server.BaseHTTPRequestHandler):
         border-radius:.4em}}label{{display:block;margin:1em 0}}</style>
         <h1>PhotoFrame</h1><p>Synthetic portrait conversion and checksum passed.</p>
         <p>Portraits cached: {count}<br>{status['sync']}<br>{status['vpn']}</p>
+        {login_link()}
         <strong>{note}</strong><form method="post" autocomplete="off">
         <input type="hidden" name="csrf" value="{TOKEN}">
         <label>Google Photos album link<input name="album" type="password" autocomplete="new-password"></label>
         <label>One-use server auth key (optional)<input name="key" type="password" autocomplete="new-password"></label>
-        <label><input type="checkbox" name="restricted"> I restricted server TCP 8080 to the frame in Tailscale.</label>
+        <label><input type="checkbox" name="restricted"> I verified the Tailscale access policy.</label>
         <p>Leave fields blank to keep existing settings. Album sync works without Tailscale.</p>
+        <button name="connect" value="yes">Connect with Tailscale</button>
         <button>Save and sync</button> <a href="./">Refresh status</a></form>"""
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -145,6 +176,12 @@ class Setup(http.server.BaseHTTPRequestHandler):
             key = fields.get("key", [""])[0].strip()
             if link:
                 album.validate(link, {album.SHORT, album.PHOTO})
+            if "connect" in fields:
+                if "restricted" not in fields or key or (DATA / "enrolled").exists() or location(KEY).exists():
+                    return self.page("Check the access policy and use only one enrollment method.")
+                (DATA / "login").touch()
+                enroll.set()
+                return self.page("Refresh status to open the Tailscale approval page.")
             if key and ("restricted" not in fields or not key.startswith("tskey" + "-auth-")):
                 return self.page("Check the server key and confirm the Tailscale access rule.")
             if link:
