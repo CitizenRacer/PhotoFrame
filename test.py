@@ -1,4 +1,3 @@
-import socket
 import subprocess
 import tempfile
 import threading
@@ -6,7 +5,7 @@ from pathlib import Path
 from photoframe import server
 from PIL import Image
 
-# Exercise the actual C decoder with synthetic images and a real loopback socket.
+# Exercise the actual C decoder with synthetic images and synthetic portrait packets.
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
     exe = root / "check"
@@ -20,13 +19,7 @@ with tempfile.TemporaryDirectory() as tmp:
     for i, color in enumerate(["black", "white", "yellow", "red", "blue", "lime"]):
         img.paste(color, (200*i, 0, 200*i+200, 1600))
     img.save(root / "a.png")
-    with server.socketserver.TCPServer(("127.0.0.1", 0), server.Frame) as svc:
-        svc.folder = root
-        worker = threading.Thread(target=svc.handle_request)
-        worker.start()
-        with socket.create_connection(svc.server_address, timeout=10) as sock:
-            data = sock.makefile("rb").read()
-        worker.join()
+    data = server.packet(root, 0)
     assert len(data) == 960012 and accepted(data)
     assert list(data[12:612:100]) == [0, 17, 34, 51, 85, 102]
     assert not accepted(data[:-1])
@@ -34,7 +27,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert not accepted(b"FAIL" + data[4:])
     Image.new("RGB", (10, 12), "white").save(root / "b.png")
     assert server.packet(root, 0, ahead=(1-server.slot(0)%2))[12:] == b"\x11" * 960000
-    print("PASS: loopback, ink codes, fragmented reads, truncation, CRC, magic, rotation, empty album")
+    print("PASS: ink codes, fragmented reads, truncation, CRC, magic, rotation, empty album")
 
 # Simulate the shared-album transport without any real media, tokens or requests.
 from photoframe import album
@@ -112,6 +105,8 @@ with tempfile.TemporaryDirectory() as tmp:
             conn.close()
             worker.join()
             assert secret.encode() not in body
+            assert b"Cloudflare mTLS" in body and b"icon.png" in body
+            assert b"server auth key" not in body and b"Queue update" not in body
         submit("invalid")
         assert not (ui.DATA / ui.ALBUM).exists()
         submit(ui.TOKEN)
@@ -142,85 +137,6 @@ with tempfile.TemporaryDirectory() as tmp:
                     "cache_test.c", "-o", exe], check=True)
     subprocess.run([exe], check=True)
     print("PASS: flash cycling, corruption, interrupted writes, firmware DST timer")
-
-# A login link must be local to the expected Tailscale approval endpoint.
-from unittest.mock import patch
-with tempfile.TemporaryDirectory() as tmp:
-    ui.DATA = Path(tmp)
-    (ui.DATA / "login").touch()
-    with patch.object(ui, "ts", return_value='{"AuthURL":"https://invalid.example/a/test"}'):
-        assert "href=" not in ui.login_link()
-    with patch.object(ui, "ts", return_value='{"AuthURL":"https://login.tailscale.com/a/fixture"}'):
-        assert "Authorize photo-server" in ui.login_link()
-    print("PASS: device approval origin validation")
-
-# Test the actual multipart UI and TCP update protocol. Use the ESP-IDF output
-# when available and a synthetic, structurally valid fixture on a fresh checkout.
-import hashlib
-import struct
-import socketserver
-from photoframe import ota
-
-binary = Path("firmware/build/photoframe.bin")
-if binary.exists():
-    release_image = binary.read_bytes()
-else:
-    fake = bytearray(1056)
-    fake[0:2] = bytes([0xe9, 1])
-    fake[12], fake[23] = 9, 1
-    struct.pack_into("<I", fake, 28, 988)
-    fake[32:36] = bytes.fromhex("3254cdab")
-    fake[48:53] = b"0.4.0"
-    fake[80:90] = b"photoframe"
-    fake[-32:] = hashlib.sha256(fake[:-32]).digest()
-    release_image = bytes(fake)
-
-release = ota.inspect(release_image)
-with tempfile.TemporaryDirectory() as tmp:
-    ui.CACHE = ui.DATA = Path(tmp)
-    with ui.http.server.HTTPServer(("127.0.0.1", 0), ui.Setup) as web:
-        def upload(image, csrf):
-            # Preserve arbitrary binary bytes including embedded CRLF.
-            body = (b'--testboundary\r\nContent-Disposition: form-data; name="csrf"\r\n\r\n' +
-                    csrf.encode() + b'\r\n--testboundary\r\nContent-Disposition: form-data; '
-                    b'name="firmware"; filename="ota.bin"\r\nContent-Type: application/octet-stream\r\n\r\n' +
-                    image + b'\r\n--testboundary--\r\n')
-            worker = threading.Thread(target=web.handle_request)
-            worker.start()
-            conn = http.client.HTTPConnection(*web.server_address, timeout=6)
-            conn.request("POST", "/", body, {"Content-Type":"multipart/form-data; boundary=testboundary"})
-            response = conn.getresponse().read()
-            conn.close()
-            worker.join()
-            return response
-
-        upload(release_image, "wrong")
-        assert ota.staged(ui.DATA)[0] == ""
-        assert b"Staged firmware" in upload(release_image, ui.TOKEN)
-        for invalid in (release_image[:-1], release_image + b"x", b"PK" + release_image[2:],
-                        release_image[:580] + b"bad" + release_image[583:]):
-            assert b"Invalid firmware" in upload(invalid, ui.TOKEN)
-        assert ota.staged(ui.DATA)[1] == release_image
-
-    with socketserver.TCPServer(("127.0.0.1", 0), server.Frame) as srv:
-        srv.ota_root = ui.DATA
-        def check(command, version):
-            worker = threading.Thread(target=srv.handle_request)
-            worker.start()
-            with socket.create_connection(srv.server_address, timeout=4) as sock:
-                sock.sendall(command + version.encode().ljust(32,b"\0"))
-                data = sock.makefile("rb").read()
-            worker.join()
-            assert data[:8] == struct.pack(">4sI", b"OTA1", len(data)-8)
-            return data[8:]
-
-        assert not check(b"T",release)
-        assert not (ui.DATA / "last-report").exists()
-        assert check(b"U","0.3.9") == release_image
-        assert not check(b"U",release)
-        assert (ui.DATA / "last-report").read_text().startswith(release+" at ")
-        assert not check(b"U","999.0.0")
-    print("PASS: OTA upload, CSRF, corruption, TCP delivery, trial, check-in and downgrade rejection")
 
 # Use only synthetic files to verify pagination, metadata stripping and isolation.
 with tempfile.TemporaryDirectory() as tmp:
@@ -290,12 +206,13 @@ assert f"Home Assistant app · {app_version}</p>" in (app_dir / "setup_ui.py").r
 assert (app_dir / "CHANGELOG.md").read_text().startswith("## " + app_version + "\n")
 print("PASS: app version and release notes")
 
-# A state file alone preserves enrollment but leaves Tailnet Lock in memory.
-startup = (app_dir / "run.sh").read_text()
-assert "--state=/data/tailscaled.state " in startup
-assert "--statedir=/data/tailscale " in startup
-assert "/data/tailscale " in startup.split("tailscaled --", 1)[0]
-print("PASS: persistent Tailscale state paths")
+# The app must only depend on the photo transport, even in a fresh installation.
+for name in ("Dockerfile", "run.sh", "setup_ui.py", "server.py", "config.yaml"):
+    assert "tailscale" not in (app_dir/name).read_text().lower()
+for name in ("icon.png", "logo.png"):
+    with Image.open(app_dir/name) as icon:
+        assert icon.format == "PNG"
+        icon.verify()
 
 # The tunnel can never route to the setup page, even with a valid origin key.
 from photoframe import delivery
@@ -305,6 +222,8 @@ from cryptography import x509
 
 with tempfile.TemporaryDirectory() as directory:
     ui.DATA = Path(directory)
+    exe = ui.DATA / "check"
+    subprocess.run(["cc", "-std=c11", "check.c", "-o", exe], check=True)
     delivery.initialize(ui.DATA, ui.save)
     assert x509.load_pem_x509_csr(delivery.csr(ui.DATA)).is_signature_valid
     with delivery.http.server.HTTPServer(("127.0.0.1", 0), delivery.Delivery) as origin:
@@ -323,6 +242,6 @@ with tempfile.TemporaryDirectory() as directory:
         Image.new("RGB", (90, 120), "red").save(ui.DATA/"test.png")
         for route in ("/v1/current", "/v1/next"):
             code, data = request(route, origin.secret)
-            assert code == 200 and data[:4] == b"PF01" and len(data) == 960012
+            assert code == 200 and len(data) == 960012 and accepted(data)
         origin.shutdown()
 print("PASS origin authentication, route isolation, pairing CSR and both packets")

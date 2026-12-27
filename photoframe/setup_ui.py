@@ -1,17 +1,8 @@
-"""Supervisor-only setup and diagnostics. Stored credentials are write-only."""
+"""Supervisor-only setup and diagnostics. The album link is write-only."""
 import http.server
-import html as markup
-import ota
 import delivery
 import gallery
-from email.parser import BytesParser
-from email.policy import default
-import ipaddress
-import json
-import re
 import secrets
-import socketserver
-import subprocess
 import tempfile
 import threading
 import time
@@ -26,11 +17,9 @@ import server
 DATA = Path("/data")
 CACHE = DATA / "cache"
 ALBUM = "GOOGLE_PHOTOS_ALBUM_URL"
-KEY = "TS_AUTHKEY"
 TOKEN = secrets.token_hex(32)
 sync_now = threading.Event()
-enroll = threading.Event()
-status = {"sync": "Waiting for album", "vpn": "Legacy Tailscale inactive"}
+status = {"sync": "Waiting for album"}
 
 
 def location(name):
@@ -62,7 +51,7 @@ def self_test():
 
 
 def refresh():
-    """An album can be synced and checked before network enrollment."""
+    """Sync independently of the device certificate and delivery requests."""
     while True:
         sync_now.clear()
         source = location(ALBUM)
@@ -77,66 +66,6 @@ def refresh():
         sync_now.wait(3600)
 
 
-def ts(*args):
-    # Suppress CLI diagnostics since login instructions can contain bearer links.
-    return subprocess.run(["tailscale", *args], capture_output=True, check=True,
-                          timeout=75, text=True).stdout
-
-
-def login_link():
-    """Show only the official device approval page, inside authenticated ingress."""
-    if not (DATA / "login").exists():
-        return ""
-    try:
-        target = json.loads(ts("status", "--json")).get("AuthURL", "")
-        if re.fullmatch(r"https://login[.]tailscale[.]com/a/[A-Za-z0-9_-]+", target):
-            return ('<p><a target="_blank" rel="noopener noreferrer" href="' +
-                    target + '">Authorize photo-server in Tailscale</a></p>')
-    except Exception:
-        pass
-    return "<p>Waiting for Tailscale. Refresh status shortly.</p>"
-
-
-def network():
-    """Never start the TCP listener until enrollment completes."""
-    enabled = DATA / "enrolled"
-    login = DATA / "login"
-    while True:
-        enroll.clear()
-        key = location(KEY)
-        if key.is_file() or enabled.exists() or login.exists():
-            try:
-                status["vpn"] = "Connecting"
-                args = ["up", "--hostname=photo-server", "--accept-dns=false", "--timeout=60s"]
-                if key.is_file() and (not enabled.exists() or key.parent == DATA):
-                    args.append("--auth-key=file:" + str(key))
-                elif login.exists() or (DATA / "tagged").exists():
-                    # The admin approves the device directly in Tailscale.
-                    # Keep the tag on subsequent boots to preserve identity.
-                    args.append("--advertise-tags=tag:photo-server")
-                    args[3] = "--timeout=10m"
-                subprocess.run(["tailscale", *args], capture_output=True,
-                               check=True, timeout=615)
-                if login.exists():
-                    (DATA / "tagged").touch()
-                    login.unlink(missing_ok=True)
-                ip = ipaddress.IPv4Address(ts("ip", "-4").strip())
-                enabled.touch()
-                (DATA / KEY).unlink(missing_ok=True)
-                ts("serve", "--bg", "--tcp=8080", "tcp://127.0.0.1:8080")
-                with socketserver.TCPServer(("127.0.0.1", 8080), server.Frame) as service:
-                    service.folder = CACHE
-                    service.ota_root = DATA
-                    status["vpn"] = "Server enrolled at " + str(ip)
-                    service.serve_forever()
-            except Exception:
-                status["vpn"] = "Connection failed. Check enrollment and Serve permissions."
-        # Do not generate a sequence of fresh login URLs when nobody is present.
-        if status["vpn"].startswith("Connection failed"):
-            login.unlink(missing_ok=True)
-        enroll.wait(120)
-
-
 class Setup(http.server.BaseHTTPRequestHandler):
     # Ignore spoofable forwarded headers. Only the Supervisor can reach this UI.
     def log_message(self, *args):
@@ -144,16 +73,13 @@ class Setup(http.server.BaseHTTPRequestHandler):
 
     def page(self, note=""):
         count = len(gallery.catalog(CACHE))
-        release, image = ota.staged(DATA)
-        report = DATA / "last-report"
-        last = markup.escape(report.read_text()) if report.exists() else "No check-in yet"
         html = f"""<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
         <title>PhotoFrame</title><style>body{{font:17px/1.5 system-ui;max-width:38em;margin:4% auto;
         padding:1em;color:#193342;background:#f4f8fa}}input,button{{padding:.7em;font:inherit}}
         input[type=password]{{width:92%}}button{{background:#146258;color:white;border:0;
         border-radius:.4em}}label{{display:block;margin:1em 0}}</style>
-        <h1>PhotoFrame</h1><p>Home Assistant app · 0.5.2</p><p>Synthetic portrait conversion and checksum passed.</p>
-        <p>Portraits cached: {count}<br>{status['sync']}<br>{status['vpn']}</p>
+        <h1><img src="icon.png" width="48" height="48" alt="" style="vertical-align:middle;border-radius:10px"> PhotoFrame</h1><p>Home Assistant app · 0.5.3</p><p>Synthetic portrait conversion and checksum passed.</p>
+        <p>Portraits cached: {count}<br>{status['sync']}</p>
         <p><a style="display:inline-block;padding:.75em 1em;background:#146258;color:white;
         border-radius:.5em;text-decoration:none" href="gallery-1">Browse cached photos →</a></p>
         <section><h2>Cloudflare mTLS</h2>
@@ -167,34 +93,29 @@ class Setup(http.server.BaseHTTPRequestHandler):
         <form method="post" action="pairing"><input type="hidden" name="csrf" value="{TOKEN}">
         <p>Keep the pairing file private. It contains the device key. Delete it after USB setup.</p>
         <button>Download USB pairing file</button></form></section>
-        <details><summary>Legacy Tailscale firmware</summary>
-        <p>Last reported version: {last}<br>Staged release: {release or "None"}</p>
-        <p>Updates install on the next scheduled wake. Use a trusted PhotoFrame OTA .bin file.</p>
-        <form method="post" enctype="multipart/form-data">
-        <input type="hidden" name="csrf" value="{TOKEN}">
-        <input type="file" name="firmware" accept=".bin" required>
-        <button>Queue update</button></form>
-        <form method="post"><input type="hidden" name="csrf" value="{TOKEN}">
-        <button name="cancel" value="yes">Clear staged release</button></form></details>
-        {login_link()}
         <strong>{note}</strong><form method="post" autocomplete="off">
         <input type="hidden" name="csrf" value="{TOKEN}">
         <label>Google Photos album link<input name="album" type="password" autocomplete="new-password"></label>
-        <label>One-use server auth key (optional)<input name="key" type="password" autocomplete="new-password"></label>
-        <label><input type="checkbox" name="restricted"> I verified the Tailscale access policy.</label>
-        <p>Leave fields blank to keep existing settings. Album sync works without Tailscale.</p>
-        <button name="connect" value="yes">Connect with Tailscale</button>
+        <p>Leave blank to sync the saved album.</p>
         <button>Save and sync</button> <a href="./">Refresh status</a></form>"""
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'")
+        self.send_header("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'")
         self.end_headers()
         self.wfile.write(html.encode())
 
     def do_GET(self):
         route = self.path.split("?", 1)[0].lstrip("/")
+        if route == "icon.png":
+            body = Path(__file__).with_name("icon.png").read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if route == "frame.csr":
             return self.attachment("frame.csr", delivery.csr(DATA))
         if not route:
@@ -228,23 +149,6 @@ class Setup(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         try:
             size = int(self.headers.get("Content-Length", "0"))
-            # Firmware uploads go through authenticated ingress, never the
-            # read-only tailnet socket. Ignore the client-supplied filename.
-            if self.headers.get_content_type() == "multipart/form-data":
-                if not 0 < size <= ota.LIMIT + 8192:
-                    raise ValueError()
-                head = ("Content-Type: " + self.headers["Content-Type"] + "\r\n\r\n").encode()
-                msg = BytesParser(policy=default).parsebytes(head + self.rfile.read(size))
-                form = {part.get_param("name", header="content-disposition"):
-                        part.get_payload(decode=True) for part in msg.iter_parts()}
-                if not secrets.compare_digest(form["csrf"], TOKEN.encode()):
-                    raise ValueError()
-                try:
-                    release = ota.inspect(form["firmware"])
-                except ValueError:
-                    return self.page("Invalid firmware. Select the PhotoFrame OTA binary.")
-                ota.replace(DATA / "release.bin", form["firmware"])
-                return self.page("Staged firmware " + release + " for the next wake.")
             if not 0 < size <= 8192:
                 raise ValueError()
             fields = parse_qs(self.rfile.read(size).decode(), max_num_fields=gallery.PAGE+3)
@@ -280,26 +184,12 @@ class Setup(http.server.BaseHTTPRequestHandler):
                 self.send_header("Location", f"gallery-{page}")
                 self.end_headers()
                 return
-            if "cancel" in fields:
-                (DATA / "release.bin").unlink(missing_ok=True)
-                return self.page("Staged release cleared.")
+            if self.path != "/" or set(fields) - {"csrf", "album"}:
+                return self.send_error(400)
             link = fields.get("album", [""])[0].strip()
-            key = fields.get("key", [""])[0].strip()
             if link:
                 album.validate(link, {album.SHORT, album.PHOTO})
-            if "connect" in fields:
-                if "restricted" not in fields or key or (DATA / "enrolled").exists() or location(KEY).exists():
-                    return self.page("Check the access policy and use only one enrollment method.")
-                (DATA / "login").touch()
-                enroll.set()
-                return self.page("Refresh status to open the Tailscale approval page.")
-            if key and ("restricted" not in fields or not key.startswith("tskey" + "-auth-")):
-                return self.page("Check the server key and confirm the Tailscale access rule.")
-            if link:
                 save(ALBUM, link)
-            if key:
-                save(KEY, key)
-                enroll.set()
             sync_now.set()
         except Exception:
             return self.page("Unable to save. Check the link or reload the page.")
@@ -320,6 +210,5 @@ if __name__ == "__main__":
     origin.secret = (DATA/"origin-key").read_text()
     origin.folder = CACHE
     threading.Thread(target=origin.serve_forever, daemon=True).start()
-    for task in (refresh, network):
-        threading.Thread(target=task, daemon=True).start()
+    threading.Thread(target=refresh, daemon=True).start()
     Ingress(("0.0.0.0", 8099), Setup).serve_forever()

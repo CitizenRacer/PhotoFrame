@@ -1,19 +1,9 @@
-"""Single-client photo service. Only the local Tailscale proxy reaches this listener."""
-import threading
-import socketserver
+"""Render the current and next ESPHome photo packets for the private HTTP origin."""
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 import struct
-import sys
-import time
 import zlib
-from pathlib import Path
 from PIL import Image, ImageOps
-
-if __package__:
-    from . import ota
-else:
-    import ota
 
 
 # Panel index 4 is reserved. Pillow uses contiguous palette indices.
@@ -70,46 +60,3 @@ def packet(folder, now, ahead=0):
             continue
         return struct.pack(">4sII", b"PF01", len(data), zlib.crc32(data)) + data
     return b""
-
-
-class Frame(socketserver.BaseRequestHandler):
-    # Each short-lived connection sends one complete frame.
-    def handle(self):
-        self.request.settimeout(30)
-        try:
-            # Legacy clients wait for a frame. A second connection can request
-            # tomorrow's or the next slot's image for the device cache.
-            self.request.settimeout(0.75)
-            try:
-                command = self.request.recv(1)
-                if command in (b"U", b"T") and hasattr(self.server, "ota_root"):
-                    # Read the 32-byte ESP app version even across fragmented TCP.
-                    data = bytearray(command)
-                    while len(data) < 33:
-                        part = self.request.recv(33-len(data))
-                        if not part:
-                            return
-                        data.extend(part)
-                    self.request.settimeout(60)
-                    self.request.sendall(ota.reply(self.server.ota_root, bytes(data)))
-                    return
-                ahead = int(command == b"N")
-            except TimeoutError:
-                ahead = 0
-            self.request.settimeout(30)
-            self.request.sendall(packet(self.server.folder, int(time.time()), ahead))
-        except (OSError, ValueError):
-            pass
-
-
-if __name__ == "__main__":
-    folder = Path(sys.argv[1]).resolve(strict=True)
-    if "--sync" in sys.argv:
-        # Network timeouts during Google sync must never block frame requests.
-        import album
-        threading.Thread(target=album.worker, args=(folder,), daemon=True).start()
-    # Only the local Tailscale proxy should reach this listener.
-    socketserver.TCPServer.allow_reuse_address = True
-    with socketserver.TCPServer(("127.0.0.1", 8080), Frame) as service:
-        service.folder = folder
-        service.serve_forever()

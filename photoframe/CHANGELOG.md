@@ -1,3 +1,8 @@
+## 0.5.3
+
+- Simplify the app to album sync, gallery management and Cloudflare mTLS. Remove the old VPN service and firmware upload form. Signed updates come from GitHub.
+- Show the app icon inside the web interface.
+
 ## 0.5.2
 
 - Display the supplied PhotoFrame artwork in the app store and app details.
@@ -15,7 +20,7 @@
 
 ## 0.4.4
 
-- Persist Tailnet Lock and local Tailscale profile data across app restarts. Existing installations retain their node identity. No frame firmware update is required.
+- Persist legacy network profile data across app restarts. Existing installations retain their node identity. No frame firmware update is required.
 
 ## 0.4.3
 
