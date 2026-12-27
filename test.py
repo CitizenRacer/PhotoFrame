@@ -33,7 +33,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert not accepted(data[:-1] + b"\x00")
     assert not accepted(b"FAIL" + data[4:])
     Image.new("RGB", (10, 12), "white").save(root / "b.png")
-    assert server.packet(root, 10800)[12:] == b"\x11" * 960000
+    assert server.packet(root, 0, ahead=(1-server.slot(0)%2))[12:] == b"\x11" * 960000
     print("PASS: loopback, ink codes, fragmented reads, truncation, CRC, magic, rotation, empty album")
 
 # Simulate the shared-album transport without any real media, tokens or requests.
@@ -117,3 +117,28 @@ with tempfile.TemporaryDirectory() as tmp:
         submit(ui.TOKEN)
         assert (ui.DATA / ui.ALBUM).stat().st_mode & 0o777 == 0o600
         print("PASS: ingress isolation, CSRF rejection, private storage, no secret echo")
+
+# Friday to Monday is one step, even across both US daylight saving changes.
+from datetime import datetime
+from zoneinfo import ZoneInfo
+def scheduled(day, hour, minute=0):
+    moment = datetime.fromisoformat(day).replace(hour=hour, minute=minute,
+                                                tzinfo=ZoneInfo("America/Los_Angeles"))
+    return server.slot(moment.timestamp())
+
+
+for friday, monday in [("2027-03-12", "2027-03-15"), ("2027-11-05", "2027-11-08")]:
+    end = scheduled(friday, 17)
+    assert end == scheduled(friday, 9) + 16
+    assert scheduled(monday, 8, 59) == end == scheduled(friday, 21)
+    assert scheduled(monday, 9) == end + 1
+    assert scheduled(monday, 9, 30) == end + 2
+print("PASS: Seattle business slots, weekends and DST")
+
+# Run the firmware's cache and clock logic with simulated flash failures.
+with tempfile.TemporaryDirectory() as tmp:
+    exe = Path(tmp) / "cache_test"
+    subprocess.run(["cc", "-I.", "-O2", "-Wall", "-Werror", "-std=c11",
+                    "cache_test.c", "-o", exe], check=True)
+    subprocess.run([exe], check=True)
+    print("PASS: flash cycling, corruption, interrupted writes, firmware DST timer")

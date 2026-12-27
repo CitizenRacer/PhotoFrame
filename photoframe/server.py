@@ -1,6 +1,8 @@
 """Single-client photo service. Only the local Tailscale proxy reaches this listener."""
 import threading
 import socketserver
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 import struct
 import sys
 import time
@@ -34,15 +36,31 @@ def render(path):
     return bytes(a << 4 | b for a, b in zip(pixels[::2], pixels[1::2]))
 
 
-def packet(folder, now):
+def slot(now):
+    """Count Seattle business half-hours. Keep the Friday index over weekends."""
+    local = datetime.fromtimestamp(now, ZoneInfo("America/Los_Angeles"))
+    day = local.date()
+    minutes = local.hour * 60 + local.minute
+    if minutes < 540 or day.weekday() >= 5:
+        day -= timedelta(days=1)
+        while day.weekday() >= 5:
+            day -= timedelta(days=1)
+        minutes = 1020
+    # A Monday epoch keeps consecutive weekdays contiguous across DST changes.
+    weeks, weekday = divmod((day - datetime(1970, 1, 5).date()).days, 7)
+    return (weeks * 5 + weekday) * 17 + min(16, (minutes - 540) // 30)
+
+
+def packet(folder, now, ahead=0):
     # Ignore partial downloads. Try the next photo on corruption or a cache race.
     photos = sorted(p for p in folder.iterdir() if p.is_file() and
                     not p.is_symlink() and p.suffix.lower() in {".jpeg", ".jpg", ".png"})
     if not photos:
         return b""
+    index = slot(now) + ahead
     for offset in range(len(photos)):
         try:
-            data = render(photos[(now // 10800 + offset) % len(photos)])
+            data = render(photos[(index + offset) % len(photos)])
         except (OSError, ValueError, Image.DecompressionBombError):
             continue
         return struct.pack(">4sII", b"PF01", len(data), zlib.crc32(data)) + data
@@ -54,7 +72,15 @@ class Frame(socketserver.BaseRequestHandler):
     def handle(self):
         self.request.settimeout(30)
         try:
-            self.request.sendall(packet(self.server.folder, int(time.time())))
+            # Legacy clients wait for a frame. A second connection can request
+            # tomorrow's or the next slot's image for the device cache.
+            self.request.settimeout(0.75)
+            try:
+                ahead = int(self.request.recv(1) == b"N")
+            except TimeoutError:
+                ahead = 0
+            self.request.settimeout(30)
+            self.request.sendall(packet(self.server.folder, int(time.time()), ahead))
         except OSError:
             pass
 

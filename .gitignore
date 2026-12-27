@@ -24,3 +24,5 @@
 !/firmware/partitions.csv
 !/firmware/dependencies.lock
 !/flash.py
+!/firmware/main/*.h
+!/cache_test.c

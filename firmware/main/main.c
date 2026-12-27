@@ -13,6 +13,11 @@
 #include "microlink.h"
 #include "nvs_flash.h"
 #include "receiver.h"
+#include "esp_partition.h"
+#include "esp_attr.h"
+#include "rotation.h"
+#include "cache.h"
+#include <stdlib.h>
 
 bool panel_show(const uint8_t *pixels);
 static char auth[192];
@@ -66,10 +71,10 @@ static bool network(void) {
     nvs_close(settings);
     if (!ok) return false;
     // Certificate validation requires wall time. RTC survives timer sleep.
-    if (time(NULL) < 1735689600) {
+    {
         esp_sntp_config_t cfg = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
         if (esp_netif_sntp_init(&cfg) ||
-            esp_netif_sntp_sync_wait(pdMS_TO_TICKS(20000))) return false;
+            esp_netif_sntp_sync_wait(pdMS_TO_TICKS(8000))) return time(NULL) >= 1735689600;
     }
     return true;
 }
@@ -91,7 +96,31 @@ static void retire_key(void) {
     }
 }
 
-static bool download(uint8_t *pixels) {
+// Flash resides outside the firmware and settings partitions. A missing or
+// failed partition must not prevent display of a valid online photo.
+static const esp_partition_t *store;
+static RTC_DATA_ATTR cursor current;
+static RTC_DATA_ATTR time_t planned;
+static bool load_bytes(size_t offset, void *dst, size_t n) {
+    return store && esp_partition_read(store, offset, dst, n) == ESP_OK;
+}
+static bool save_bytes(size_t offset, const void *src, size_t n) {
+    return store && esp_partition_write(store, offset, src, n) == ESP_OK;
+}
+static bool wipe_slot(size_t offset) {
+    return store && esp_partition_erase_range(store, offset, STRIDE) == ESP_OK;
+}
+
+static bool fetch_frame(microlink_t *client, uint8_t *pixels, bool ahead) {
+    microlink_tcp_socket_t *socket = microlink_tcp_connect(client, server_ip, 8080, 8000);
+    if (!socket) return false;
+    bool ok = microlink_tcp_send(socket, ahead ? "N" : "C", 1) == ESP_OK &&
+              receive_frame(tunnel_read, socket, pixels, FRAME_BYTES);
+    microlink_tcp_close(socket);
+    return ok;
+}
+
+static bool download(uint8_t *pixels, cursor *next) {
     microlink_config_t config = {
         .auth_key=auth, .device_name="photo-frame", .enable_derp=true,
         .enable_stun=true, .enable_disco=true, .max_peers=CONFIG_ML_MAX_PEERS,
@@ -104,10 +133,18 @@ static bool download(uint8_t *pixels) {
     while (esp_timer_get_time() < deadline) {
         vTaskDelay(pdMS_TO_TICKS(500));
         if (!microlink_is_connected(client)) continue;
-        microlink_tcp_socket_t *socket = microlink_tcp_connect(client, server_ip, 8080, 8000);
-        if (!socket) continue;
-        valid = receive_frame(tunnel_read, socket, pixels, FRAME_BYTES);
-        microlink_tcp_close(socket);
+        valid = fetch_frame(client, pixels, false);
+        if (valid) {
+            uint32_t crc = frame_crc(pixels);
+            *next = (cursor){remember(pixels, crc), crc, true};
+            // Seed a spare on the first successful connection. Never overwrite
+            // the verified primary buffer with an incomplete prefetch.
+            if (sequence <= 1 && store) {
+                uint8_t *spare = heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+                if (spare && fetch_frame(client, spare, true)) remember(spare, frame_crc(spare));
+                free(spare);
+            }
+        }
         break;
     }
     if (microlink_is_connected(client)) retire_key();
@@ -118,12 +155,30 @@ static bool download(uint8_t *pixels) {
 void app_main(void) {
     // Allocate before starting the network to avoid PSRAM fragmentation.
     uint8_t *pixels = heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    bool ok = pixels && network() && download(pixels);
+    setenv("TZ", "PST8PDT,M3.2.0/2,M11.1.0/2", 1);
+    tzset();
+    store = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, 0x40, "photos");
+    scan_cache();
+    cursor next = current;
+    bool online = pixels && network();
+    time_t now = time(NULL);
+    // Natural timer wakes respect work hours. Cold boot and KEY1 permit
+    // immediate commissioning and manual checks on a weekend.
+    bool due = esp_sleep_get_wakeup_cause() != ESP_SLEEP_WAKEUP_TIMER ||
+               (now >= planned && scheduled_slot(now - now%1800));
+    bool fresh = due && online && download(pixels, &next);
     esp_wifi_stop();
-    if (ok) ok = panel_show(pixels);
-    printf("PhotoFrame: %s\n", ok ? "display updated" : "update failed, retry in 15 min");
-    esp_sleep_enable_timer_wakeup((ok ? 10800ULL : 900ULL) * 1000000ULL);
-    // KEY1 (active low, external pull-up) requests an early retry.
+    if (fresh && current.valid && current.crc == next.crc) fresh = false;
+    if (due && pixels && (fresh || fallback(pixels, &next))) {
+        if (panel_show(pixels)) {
+            current = next;
+            printf("PhotoFrame: displayed %s portrait\n", fresh ? "online" : "cached");
+        }
+    }
+    now = time(NULL);
+    planned = next_wake(now);
+    esp_sleep_enable_timer_wakeup((uint64_t)(planned-now) * 1000000ULL);
+    // KEY1 requests an immediate refresh outside the regular schedule.
     esp_sleep_enable_ext0_wakeup(GPIO_NUM_2, 0);
     esp_deep_sleep_start();
 }
