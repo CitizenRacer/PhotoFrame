@@ -6,12 +6,39 @@
 
 The [Seeed 7.09-inch XIAO kit](https://www.seeedstudio.com/XIAO-ePaper-DIY-Kit-7-09inch-Color-ePaper-Display-p-7074.html) connects directly to the [Google Photos Ambient API](https://developers.google.com/photos/ambient/guides/configure-your-app) over Wi-Fi. This version needs no shared album link, home server or VPN. The original Home Assistant option appears below. Keep the privacy rules below for both builds. **Never commit OAuth downloads, signing keys, setup credentials, tokens or settings images.**
 
-1. Create a personal Google Cloud project, enable Google Photos Ambient API and configure an external OAuth app. Add your account as a test user, request only `https://www.googleapis.com/auth/photosambient.mediaitems` and create a **TVs and Limited Input devices** client. Save its JSON outside the checkout. Testing grants may expire after seven days. Resolve production consent requirements before unattended use.
-2. In a Python 3.12 virtual environment from the repository root run `pip install esphome==2026.12.2 qrcode esp-idf-nvs-partition-gen==0.4.0 requests`. Run `python esphome/test_pair.py` for a synthetic pairing test.
-3. On your own computer generate an RSA signing key **once** with `(umask 077; test -e esphome/signing.pem || openssl genrsa -out esphome/signing.pem 3072)`. Back it up privately. Run `esphome compile esphome/frame.yaml`. Use only the standalone build for this board. The factory image spans the settings partition, so flash before pairing.
-4. With the new device connected, run `esphome upload esphome/frame.yaml --device PORT` over USB, replacing PORT with its serial path. Run `python esphome/pair.py /private/path/client.json PORT`. Scan the two QR codes on the computer, authorize Google and select only **Photo Frame**. The script validates access before replacing settings. Credentials are in unencrypted flash. Revoke Google access and erase the board before disposal.
-5. Join **PhotoFrame-Setup** with the password chosen during pairing. Open http://192.168.4.1 if necessary. On connection failure the portal returns after 20 seconds. Power-cycle for a five-minute setup window. Timer wakes allow 45 seconds. The portal saves a replacement network.
-6. For remote updates, increase the numeric release in frame.yaml, build with the same key and publish only the signed firmware.ota.bin as **ambient.bin** on this repository's **ambient-ota** GitHub release. The frame checks at wake, including Monday morning after a weekend. No button press is needed. No release is published by the build itself.
+### Prepare before the display arrives
+
+1. Enable Google Photos Ambient API in a personal project. In Google Auth Platform select External, add your account for testing and request only `https://www.googleapis.com/auth/photosambient.mediaitems`. Create a **TVs and Limited Input devices** client. Save the downloaded JSON outside this checkout.
+2. In [Audience](https://console.cloud.google.com/auth/audience), select the correct project and check its publishing status. [External testing tokens expire after seven days](https://developers.google.com/identity/protocols/oauth2#expiration). For unattended use move to **In production** and authorize again. Google may require verification for public distribution. Publishing an OAuth app does not publish your album.
+3. From a clean checkout on your Mac or Linux computer, run the following commands. Keep the same signing identity for all builds.
+
+```sh
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r esphome/requirements.txt
+python esphome/frame.py init
+python esphome/frame.py check --client /private/path/client.json
+```
+
+Scan the two terminal QR codes privately. Authorize your own app, then select only **Photo Frame**. The check creates a temporary device, refreshes the token, samples up to four portraits and tests for a baseline 1200×1600 color JPEG up to 2 MiB. It keeps images in memory and attempts to remove only that temporary device on exit. If interrupted, remove any abandoned registration in Google Photos. A successful desktop check cannot prove ROM decoding on the board.
+
+**Signing key** — Back up `~/.photoframe/` in encrypted private storage before flashing. Initialization imports the previous local `esphome/signing.pem` if present or generates an RSA-3072 key once. The utility pins its public fingerprint locally. On a new computer restore both files before running any build. Losing the key requires a USB reflash. Never upload this directory, device settings, or OAuth credentials. Use `python esphome/frame.py build` for a signed build without connecting USB.
+
+### Install on a new frame
+
+Connect the XIAO by USB and replace PORT with its serial path. The installer asks for a new Google grant and a 12–63 character printable ASCII setup password. It validates a portrait and the signed application before flashing. **This replaces the firmware and settings partition.** Credentials are stored in unencrypted flash. Revoke access and erase the board before disposal.
+
+```sh
+python esphome/frame.py install --client /private/path/client.json --port PORT
+```
+
+Join **PhotoFrame-Setup** with your chosen password and visit http://192.168.4.1 if needed. The portal returns after 20 seconds of connection failure. Power-cycle for a five-minute setup window. Timer wakes allow 45 seconds. The portal saves a replacement network.
+
+### Release a signed update
+
+Increase the numeric release in `esphome/frame.yaml`, run tests and push to main. From a clean checkout matching GitHub main with your original key, authenticate GitHub CLI and run `python esphome/frame.py publish`. **This creates or replaces the public ambient.bin asset on the ambient-ota release.** The utility rebuilds, verifies the signed OTA and corresponding factory image, uploads only the application and downloads it again for comparison. The frame checks at wake and accepts newer signed versions. A queued weekend update waits until Monday morning. Inspect device logs after deployment.
+
+Run `python esphome/test_pair.py` and `python esphome/test_frame.py` for offline checks. The publication tests use a simulated GitHub CLI.
 
 Cold starts and KEY1 allow manual refresh. Timer wakes follow Seattle weekdays 09:00–17:00 inclusive. The frame samples up to 50 curated items, tries up to four portrait downloads, and requests cropped 1200×1600 JPEGs. The ROM decoder requires baseline JPEG. One spare is eligible for less than 55 minutes and consumed on fallback. Otherwise the last image remains on the panel. Flash bytes can remain until erased or replaced. No remote gallery is provided.
 

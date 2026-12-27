@@ -1,6 +1,7 @@
 # Standalone Google Photos client. Keep the release numeric for OTA.
 substitutions:
   release: "0.5.1"
+  signing_path: signing.pem
 esphome:
   name: ambient-frame
   project:
@@ -15,7 +16,7 @@ esp32:
     version: 5.5.2
     advanced:
       signed_ota_verification:
-        signing_key: signing.pem
+        signing_key: ${signing_path}
       enable_ota_downgrade_protection: true
     sdkconfig_options:
       CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP: "y"

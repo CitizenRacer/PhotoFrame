@@ -64,28 +64,38 @@ def authorize(client, secret):
     raise SystemExit("Authorization expired")
 
 
-def pair(client, secret):
+def pair(client, secret, *, test=None):
     tokens = authorize(client, secret)
     headers = {"Authorization": "Bearer " + tokens["access_token"]}
     # Use a fresh UUID for each new device, even if the display name is reused.
     device = call("POST", API+"devices", headers=headers,
                   params={"requestId": str(uuid.uuid4())}, json={"displayName": "PhotoFrame"})
-    print("Scan to select only the Photo Frame album in Google Photos.")
-    show_qr(device["settingsUri"])
-    until = time.monotonic() + 600
-    while not device.get("mediaSourcesSet"):
-        if time.monotonic() > until:
-            raise SystemExit("Album selection timed out")
-        interval = device.get("pollingConfig", {}).get("pollInterval", "10s")
-        time.sleep(max(5, float(interval.removesuffix("s"))))
-        device = call("GET", API+"devices/"+quote(device["id"], safe=""), headers=headers)
-    sources = device.get("mediaSources", [])
-    if len(sources) != 1 or sources[0].get("displayName") != "Photo Frame":
-        raise SystemExit("Select only the album named Photo Frame")
-    # Exercise the actual grant before writing any settings.
-    call("GET", API+"mediaItems", headers=headers, params={"deviceId": device["id"], "pageSize": 1})
-    return {"client": client, "secret": secret, "device": device["id"],
-            "refresh": tokens["refresh_token"]}
+    # A preflight-only run owns one temporary Google device. Limit cleanup
+    # to that registration, even when selecting an album or decoding fails.
+    created = device["id"]
+    try:
+        print("Scan to select only the Photo Frame album in Google Photos.")
+        show_qr(device["settingsUri"])
+        until = time.monotonic() + 600
+        while not device.get("mediaSourcesSet"):
+            if time.monotonic() > until:
+                raise SystemExit("Album selection timed out")
+            interval = device.get("pollingConfig", {}).get("pollInterval", "10s")
+            time.sleep(max(5, float(interval.removesuffix("s"))))
+            device = call("GET", API+"devices/"+quote(device["id"], safe=""), headers=headers)
+        sources = device.get("mediaSources", [])
+        if len(sources) != 1 or sources[0].get("displayName") != "Photo Frame":
+            raise SystemExit("Select only the album named Photo Frame")
+        # Exercise the actual grant before writing any settings.
+        call("GET", API+"mediaItems", headers=headers, params={"deviceId": device["id"], "pageSize": 1})
+        fields = {"client": client, "secret": secret, "device": device["id"],
+                  "refresh": tokens["refresh_token"]}
+        if test is not None:
+            test(fields)
+        return fields
+    finally:
+        if test is not None:
+            call("DELETE", API+"devices/"+quote(created, safe=""), headers=headers)
 
 
 def generate(folder, fields):
