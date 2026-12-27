@@ -10,6 +10,11 @@
 
 Prototype for the Seeed 7.09-inch Spectra 6 portrait panel. The Python server and portable C receiver run on a development machine. Hardware integration is pending.
 
+## Requirements for every commit
+
+- **Keep README.md current.** Before every commit, compare the README with the proposed changes. Update affected setup steps, configuration, examples, behavior, and project status in the same commit. If the README is already accurate, no edit is needed.
+- **Comment all code for human readers.** Explain what each component does and why it works that way. Document assumptions, units, hardware constraints, and failure handling where they matter. Keep comments accurate as code changes and avoid restating obvious syntax.
+
 ## Local smoke test
 
 Use Python 3.11+, Pillow and a C11 compiler. Run from the checkout.
