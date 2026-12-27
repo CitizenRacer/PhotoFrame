@@ -2,6 +2,7 @@
 import http.server
 import html as markup
 import ota
+import gallery
 from email.parser import BytesParser
 from email.policy import default
 import ipaddress
@@ -141,7 +142,7 @@ class Setup(http.server.BaseHTTPRequestHandler):
         pass
 
     def page(self, note=""):
-        count = sum(1 for _ in CACHE.glob("*.jpg"))
+        count = len(gallery.catalog(CACHE))
         release, image = ota.staged(DATA)
         report = DATA / "last-report"
         last = markup.escape(report.read_text()) if report.exists() else "No check-in yet"
@@ -152,6 +153,8 @@ class Setup(http.server.BaseHTTPRequestHandler):
         border-radius:.4em}}label{{display:block;margin:1em 0}}</style>
         <h1>PhotoFrame</h1><p>Synthetic portrait conversion and checksum passed.</p>
         <p>Portraits cached: {count}<br>{status['sync']}<br>{status['vpn']}</p>
+        <p><a style="display:inline-block;padding:.75em 1em;background:#146258;color:white;
+        border-radius:.5em;text-decoration:none" href="gallery-1">Browse cached photos →</a></p>
         <section><h2>Frame firmware</h2>
         <p>Last reported version: {last}<br>Staged release: {release or "None"}</p>
         <p>Updates install on the next scheduled wake. Use a trusted PhotoFrame OTA .bin file.</p>
@@ -179,7 +182,23 @@ class Setup(http.server.BaseHTTPRequestHandler):
         self.wfile.write(html.encode())
 
     def do_GET(self):
-        self.page()
+        route = self.path.split("?", 1)[0].lstrip("/")
+        if not route:
+            return self.page()
+        try:
+            mime, body = gallery.view(route, CACHE)
+        except (KeyError, ValueError, OSError):
+            # A sync can remove a photo between opening the grid and tapping it.
+            return self.send_error(404, "Photo unavailable")
+        self.send_response(200)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "private, no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'")
+        self.end_headers()
+        self.wfile.write(body)
 
     def do_POST(self):
         try:

@@ -221,3 +221,27 @@ with tempfile.TemporaryDirectory() as tmp:
         assert (ui.DATA / "last-report").read_text().startswith(release+" at ")
         assert not check(b"U","999.0.0")
     print("PASS: OTA upload, CSRF, corruption, TCP delivery, trial, check-in and downgrade rejection")
+
+# Use only synthetic files to verify pagination, metadata stripping and isolation.
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    for i in range(25):
+        (root / f"{i:064x}.jpg").write_bytes(jpeg((600, 900)))
+    (root / "private.jpg").write_bytes(b"not a managed image")
+    gallery = ui.gallery
+    ids = list(gallery.catalog(root))
+    assert len(ids) == 25
+    assert gallery.view("gallery-1", root)[1].count(b"<img ") == 24
+    assert gallery.view("gallery-2", root)[1].count(b"<img ") == 1
+    assert b"25 of 25" in gallery.view("view-"+ids[-1], root)[1]
+    for kind, height in [("thumb",540),("image",900)]:
+        mime, payload = gallery.view(kind+"-"+ids[0], root)
+        with Image.open(BytesIO(payload)) as photo:
+            assert mime == "image/jpeg" and photo.height == height and not photo.getexif()
+    for route in ["image-../private.jpg","image-private.jpg","gallery-3","thumb-nope"]:
+        try:
+            gallery.view(route, root)
+        except KeyError:
+            continue
+        raise AssertionError("Invalid gallery route accepted")
+    print("PASS: gallery pagination, image sizes, metadata and path isolation")

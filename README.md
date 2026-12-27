@@ -31,6 +31,10 @@ Example Tailscale grant to merge into an existing policy after defining tag owne
 {"grants":[{"src":["tag:photo-frame"],"dst":["tag:photo-server"],"ip":["tcp:8080"]}]}
 ```
 
+## Browse cached photos
+
+Open the PhotoFrame app in Home Assistant, select **Open Web UI**, then **Browse cached photos**. The gallery shows the home server’s portrait cache in rotation order, 24 per page. Tap a thumbnail for a larger photo and use Previous or Next to move between photos. The gallery does not report which images are stored on the physical frame. Anyone with access to the app UI can view these images. The app re-encodes images without EXIF metadata and serves them through authenticated ingress only. No firmware update is needed.
+
 ## Flash and provision
 
 Use an activated ESP-IDF 5.5.2 shell, a USB data cable and the XIAO ESP32-S3 Plus 16 MB kit. Flashing replaces the factory application and partition table. Back up anything you want to keep first. Use a fresh, separate one-use non-ephemeral key tagged for the frame. Never enter the album secret on the frame.
