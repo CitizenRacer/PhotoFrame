@@ -17,6 +17,9 @@
 #include "esp_attr.h"
 #include "rotation.h"
 #include "cache.h"
+#include "wifi_profile.h"
+bool setup_requested(void);
+void run_portal(const char *password);
 #include <stdlib.h>
 
 bool panel_show(const uint8_t *pixels);
@@ -36,12 +39,17 @@ static bool connect_wifi(nvs_handle_t settings) {
     if (!station || esp_wifi_init(&init) || esp_wifi_set_storage(WIFI_STORAGE_RAM) ||
         esp_wifi_set_mode(WIFI_MODE_STA) || esp_wifi_start()) return false;
     for (int i=0; i<2; i++) {
-        char ssid[33], pass[65];
-        if (!get(settings, i ? "ssid1" : "ssid0", ssid, sizeof ssid) ||
-            !get(settings, i ? "pass1" : "pass0", pass, sizeof pass)) continue;
+        wifi_profile profile={0};
+        size_t size=sizeof profile;
+        // New profiles override USB settings left by earlier firmware versions.
+        if (nvs_get_blob(settings,i?"wifi1":"wifi0",&profile,&size) || size!=sizeof profile) {
+            if (!get(settings,i?"ssid1":"ssid0",profile.ssid,sizeof profile.ssid) ||
+                !get(settings,i?"pass1":"pass0",profile.password,sizeof profile.password)) continue;
+        }
+        if (!profile_valid(&profile)) continue;
         wifi_config_t cfg = {0};
-        memcpy(cfg.sta.ssid, ssid, strlen(ssid));
-        memcpy(cfg.sta.password, pass, strlen(pass));
+        memcpy(cfg.sta.ssid, profile.ssid, strlen(profile.ssid));
+        memcpy(cfg.sta.password, profile.password, strlen(profile.password));
         cfg.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
         cfg.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH;
         if (esp_wifi_set_config(WIFI_IF_STA, &cfg) || esp_wifi_connect()) continue;
@@ -61,6 +69,25 @@ static bool network(void) {
         esp_netif_init() || esp_event_loop_create_default()) return false;
     nvs_handle_t settings;
     if (nvs_open_from_partition("settings", "frame", NVS_READONLY, &settings)) return false;
+    char setup_key[64];
+    bool held=setup_requested();
+    // USB provisioning arms exactly one automatic setup session. After a
+    // timeout, return to normal sleep until KEY1 is held deliberately.
+    if (get(settings,"setup_key",setup_key,sizeof setup_key)) {
+        char first[4];
+        bool initial=get(settings,"first",first,sizeof first) && !strcmp(first,"yes");
+        if (held || initial) {
+            nvs_close(settings);
+            if (nvs_open_from_partition("settings","frame",NVS_READWRITE,&settings)) return false;
+            if (initial && (nvs_erase_key(settings,"first") || nvs_commit(settings))) {
+                nvs_close(settings);
+                return false;
+            }
+            nvs_close(settings);
+            run_portal(setup_key);
+            return false;
+        }
+    }
     char ip[16];
     bool ok = get(settings, "server", ip, sizeof ip) &&
               get(settings, "auth", auth, sizeof auth);

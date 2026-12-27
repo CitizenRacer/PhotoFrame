@@ -11,16 +11,14 @@ from tempfile import TemporaryDirectory
 
 def main(port):
     # Do not put passwords on the command line or in generated build files.
-    fields = {}
-    for i in range(2):
-        ssid = input(f"Wi-Fi {i+1} SSID" + (" (optional)" if i else "") + ": ")
-        if i and not ssid:
-            break
-        password = getpass.getpass("Wi-Fi password: ")
-        if not 1 <= len(ssid.encode()) <= 32 or not 8 <= len(password.encode()) <= 63:
-            raise SystemExit("Invalid SSID or WPA passphrase length")
-        fields[f"ssid{i}"] = ssid
-        fields[f"pass{i}"] = password
+    # A separate setup password protects the temporary hotspot. Home and
+    # work credentials are entered later, directly on the frame.
+    key = getpass.getpass("Choose a PhotoFrame-Setup password (12-63 printable ASCII characters): ")
+    if not 12 <= len(key) <= 63 or not key.isascii() or not key.isprintable():
+        raise SystemExit("Invalid setup password")
+    if key != getpass.getpass("Confirm setup password: "):
+        raise SystemExit("Passwords did not match")
+    fields = {"setup_key": key, "first": "yes"}
     addr = IPv4Address(input("Photo server Tailscale IPv4: ").strip())
     if addr not in IPv4Network("100.64.0.0/10"):
         raise SystemExit("Expected a tailnet address")
@@ -45,6 +43,7 @@ def main(port):
             raise SystemExit("NVS generation failed. Check ESP-IDF and inputs.")
         subprocess.run([sys.executable, "-m", "esptool", "--chip", "esp32s3", "--port",
                         port, "write_flash", "0x420000", str(image)], check=True)
+    print("Join PhotoFrame-Setup and open http://192.168.4.1 within five minutes.")
 
 
 if __name__ == "__main__":

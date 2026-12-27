@@ -3,6 +3,7 @@
 #include <assert.h>
 #include <stdlib.h>
 #include "firmware/main/cache.h"
+#include "firmware/main/wifi_profile.h"
 #include "firmware/main/rotation.h"
 
 static uint8_t flash[SLOTS*STRIDE], pixels[FRAME_BYTES];
@@ -24,6 +25,21 @@ static bool wipe_slot(size_t off) {
 }
 
 int main(void) {
+    // Test exact byte limits and preserve punctuation in phone-submitted fields.
+    wifi_profile profile;
+    char form[] = "1\nCafe + &\nA+b & %!";
+    assert(parse_profile(form,sizeof form-1,&profile));
+    assert(!strcmp(profile.ssid,"Cafe + &") && !strcmp(profile.password,"A+b & %!"));
+    char full[98];
+    memset(full,'x',sizeof full);
+    full[0]='0'; full[1]=full[34]='\n';
+    assert(parse_profile(full,sizeof full,&profile));
+    assert(!parse_profile(full,sizeof full+1,&profile));
+    assert(!parse_profile(full,42,&profile));
+    full[0]='2';
+    assert(!parse_profile(full,sizeof full,&profile));
+    full[0]='1'; full[40]=0;
+    assert(!parse_profile(full,sizeof full,&profile));
     cursor current = {0};
     scan_cache();
     assert(!fallback(pixels, &current));

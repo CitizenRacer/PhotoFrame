@@ -44,7 +44,16 @@ From a checkout, substitute your USB serial port for PORT.
     cd ..
     python provision.py PORT
 
-Alternatively, from the extracted prebuilt bundle run `python flash.py PORT` in the same ESP-IDF environment. Provisioning asks for one or two 2.4 GHz WPA2/WPA3 networks, server IPv4 and the frame key. To change Wi-Fi, rerun provisioning with a blank key on an enrolled frame. Credentials and device identity are stored on flash without hardware encryption. Revoke lost devices in Tailscale.
+Alternatively, from the extracted prebuilt bundle run `python flash.py PORT` in the same ESP-IDF environment. USB provisioning asks for a private setup hotspot password (12–63 printable ASCII characters), server IPv4 and frame enrollment key. Save the hotspot password in your password manager. USB provisioning overwrites the settings partition, including any saved Wi-Fi profiles. Flashing firmware alone preserves settings. When upgrading from 0.2.x, run provisioning once to enable the hotspot, leaving the key blank if enrolled. Device credentials and cached photos are stored without hardware encryption. Revoke lost devices in Tailscale.
+
+## Wi-Fi setup from a phone (firmware 0.3.0)
+
+1. Setup starts once after USB provisioning. Later, with the frame asleep, hold **KEY1** for about five seconds after wake, then release. A tap still refreshes. Wait until an active display refresh finishes before pressing.
+2. Join **PhotoFrame-Setup** with the hotspot password. Stay connected if the phone reports no internet. Open **http://192.168.4.1** manually in your browser. The local page runs over the WPA2 hotspot and accepts one phone at a time.
+3. Choose **Primary** or **Backup**, enter the exact 2.4 GHz WPA2/WPA3 personal network name and password, then tap **Save and restart**. Repeat to configure the second slot. The frame tries Primary first. An incorrect password replaces that slot, so reopen setup if necessary.
+4. The hotspot closes after saving or after five minutes without saving. Ordinary network failures do not open it. Wi-Fi changes preserve the other slot, Tailscale enrollment and cached photos. The form never displays existing credentials.
+
+The button gesture and radio still require testing on the physical kit.
 
 ## Operation and recovery
 
