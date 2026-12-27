@@ -1,5 +1,7 @@
 # Instructions for all agents working in this repository
 
+Use `main` as the authoritative branch. Start new work from its current tip and use it for releases. The standalone ESPHome firmware is the primary implementation.
+
 **Never share or commit the Google Photos album URL.** Treat the link and its tokens as secret credentials, even in private development copies.
 
 - Refer to the secret only by the name `GOOGLE_PHOTOS_ALBUM_URL`. Never print or repeat its value in chat, code, documentation, tests, logs, errors, issues, pull requests, or build artifacts.

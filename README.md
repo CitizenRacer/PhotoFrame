@@ -1,6 +1,8 @@
 # PhotoFrame
 
-## Standalone ESPHome branch (experimental)
+`main` is the authoritative branch for development, documentation and releases. The standalone ESPHome firmware is the primary implementation. The original Home Assistant implementation remains available below.
+
+## Standalone ESPHome firmware (experimental)
 
 The [Seeed 7.09-inch XIAO kit](https://www.seeedstudio.com/XIAO-ePaper-DIY-Kit-7-09inch-Color-ePaper-Display-p-7074.html) connects directly to the [Google Photos Ambient API](https://developers.google.com/photos/ambient/guides/configure-your-app) over Wi-Fi. This version needs no shared album link, home server or VPN. The original Home Assistant option appears below. Keep the privacy rules below for both builds. **Never commit OAuth downloads, signing keys, setup credentials, tokens or settings images.**
 
