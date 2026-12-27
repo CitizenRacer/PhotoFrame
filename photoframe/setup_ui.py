@@ -151,7 +151,7 @@ class Setup(http.server.BaseHTTPRequestHandler):
         padding:1em;color:#193342;background:#f4f8fa}}input,button{{padding:.7em;font:inherit}}
         input[type=password]{{width:92%}}button{{background:#146258;color:white;border:0;
         border-radius:.4em}}label{{display:block;margin:1em 0}}</style>
-        <h1>PhotoFrame</h1><p>Home Assistant app · 0.4.3</p><p>Synthetic portrait conversion and checksum passed.</p>
+        <h1>PhotoFrame</h1><p>Home Assistant app · 0.4.4</p><p>Synthetic portrait conversion and checksum passed.</p>
         <p>Portraits cached: {count}<br>{status['sync']}<br>{status['vpn']}</p>
         <p><a style="display:inline-block;padding:.75em 1em;background:#146258;color:white;
         border-radius:.5em;text-decoration:none" href="gallery-1">Browse cached photos →</a></p>

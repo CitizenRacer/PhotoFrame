@@ -289,3 +289,10 @@ app_version = re.search(r'^version: "([^"]+)"', (app_dir / "config.yaml").read_t
 assert f"Home Assistant app · {app_version}</p>" in (app_dir / "setup_ui.py").read_text()
 assert (app_dir / "CHANGELOG.md").read_text().startswith("## " + app_version + "\n")
 print("PASS: app version and release notes")
+
+# A state file alone preserves enrollment but leaves Tailnet Lock in memory.
+startup = (app_dir / "run.sh").read_text()
+assert "--state=/data/tailscaled.state " in startup
+assert "--statedir=/data/tailscale " in startup
+assert "/data/tailscale " in startup.split("tailscaled --", 1)[0]
+print("PASS: persistent Tailscale state paths")

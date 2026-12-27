@@ -1,3 +1,7 @@
+## 0.4.4
+
+- Persist Tailnet Lock and local Tailscale profile data across app restarts. Existing installations retain their node identity. No frame firmware update is required.
+
 ## 0.4.3
 
 - Show the running Home Assistant app version on the PhotoFrame page so it can be checked independently of the update notification.
