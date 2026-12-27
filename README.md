@@ -1,5 +1,19 @@
 # PhotoFrame
 
+PhotoFrame turns the [Seeed Studio XIAO ePaper DIY Kit – 7.09″ Color ePaper Display](https://www.seeedstudio.com/XIAO-ePaper-DIY-Kit-7-09inch-Color-ePaper-Display-p-7074.html) into a battery-powered photo frame you can manage from home. Add portraits to a shared Google Photos album and the frame can display them on your desk at work, even when it’s on guest Wi-Fi.
+
+## How it works
+
+1. **Choose photos at home.** The Home Assistant app checks the album hourly and caches portrait photos. Browse the gallery and remove photos from rotation without deleting the originals from Google Photos.
+2. **Prepare each portrait for ePaper.** The server crops the photo to 1200 × 1600 pixels and uses dithering to reproduce shading with the Spectra 6 panel’s six ink colors. The album link stays on the home server.
+3. **Refresh over Tailscale.** The ESP32-S3 wakes every 30 minutes from 9 a.m. through 5 p.m. on weekdays, Seattle time. It downloads a prepared image, updates the display and returns to deep sleep. The screen keeps Friday’s last photo visible all weekend.
+
+If the connection drops, the frame rotates through up to 12 locally cached portraits. If no other portrait is available, the current image stays on screen.
+
+After the initial USB installation, you can change Wi-Fi settings from your phone and queue firmware updates in Home Assistant for the frame’s next wake.
+
+**Hardware validation pending.** Tested with synthetic images and compiled for ESP-IDF 5.5.2. Physical display operation, OTA boot recovery and the end-to-end frame connection still need hardware validation.
+
 ## Google Photos privacy rule
 
 **Never share or commit the Google Photos album URL.** Treat the link and its tokens as secret credentials, even in private development copies.
@@ -7,10 +21,6 @@
 - Refer to the secret only by the name `GOOGLE_PHOTOS_ALBUM_URL`. Never print or repeat its value in chat, code, documentation, tests, logs, errors, issues, pull requests, or build artifacts.
 - Only the home server may read the secret at runtime and use it directly with Google Photos. Never send it to the frame, other people, or third-party services.
 - Use synthetic data for tests. Redact redirects and signed media URLs before logging. If you encounter an exposure, stop and alert the owner without quoting the secret.
-
-A home server converts Google Photos portraits for the Seeed 7.09-inch Spectra 6 kit. The ESP32-S3 wakes on guest Wi-Fi, fetches one frame over Tailscale and sleeps. The server runs as a Home Assistant app or a local Python process.
-
-**Hardware validation pending.** Tested with synthetic images and compiled for ESP-IDF 5.5.2. Physical display operation, OTA boot recovery and the end-to-end frame connection still need hardware validation.
 
 ## Requirements for every commit
 
