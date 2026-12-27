@@ -1,3 +1,9 @@
+## 0.5.2
+
+- Display the supplied PhotoFrame artwork in the app store and app details.
+
+- Use Supervisor’s current app_config mount name. Test both current and next photo slots through the protected public endpoint.
+
 ## 0.5.1
 
 - Verify the public mTLS route from Home Assistant without exporting credentials. Start the legacy daemon only when requested or previously enrolled.

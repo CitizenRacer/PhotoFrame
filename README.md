@@ -1,47 +1,39 @@
 # PhotoFrame
 
-`main` is the authoritative branch for development, documentation and releases. The standalone ESPHome firmware is the primary implementation. The original Home Assistant implementation remains available below.
+`main` is the authoritative branch for development, documentation and releases. ESPHome firmware 0.6.0 uses the Home Assistant photo service through Cloudflare mTLS. The [Seeed 7.09-inch XIAO kit](https://www.seeedstudio.com/XIAO-ePaper-DIY-Kit-7-09inch-Color-ePaper-Display-p-7074.html) wakes every 30 minutes from 09:00 through 17:00 on Seattle weekdays. The server selects portraits and applies Floyd–Steinberg dithering. No Google OAuth project, public website or frame VPN is needed.
 
 ## Home Assistant and Cloudflare mTLS
+
+![PhotoFrame app icon](photoframe/icon.png)
 
 The primary photo source is the Home Assistant app. It keeps the Google Photos shared link at home, synchronizes portraits hourly and renders the panel’s six colors. The dedicated tunnel origin serves only `GET /v1/current` and `GET /v1/next` on internal port 8100. Never route the tunnel to the management UI on 8099. Use Cloudflare mTLS with a non-revoked, pinned device certificate, plus the separate origin credential checked by the app. Keep the pairing download, backups and private keys out of Git. The gallery and exclusions remain available through Home Assistant ingress.
 
 For enrollment use **Cloudflare mTLS** in the app. Download the certificate request, issue a Cloudflare client certificate for that request, allowlist its SHA-256 fingerprint on the photo hostname and paste only the public PEM certificate into the app. Use **Test secure delivery** to verify the tunnel from Home Assistant. Download the private USB pairing file on a trusted computer. The original Tailscale listener is independent and needs no enrollment for this transport.
 
-## Standalone ESPHome firmware (experimental)
+### Prepare the frame
 
-**Access prerequisite** — Google requires [Google Photos Partner Program acceptance](https://developers.google.com/photos/partner-program/overview) for the Ambient API. Check eligibility before configuring OAuth or buying hardware for this integration. In our live test, production OAuth succeeded but device registration returned HTTP 403 and directed us to the partner program. No live album or JPEG retrieval was possible. Publishing an OAuth app alone does not grant this access. The [original Home Assistant version](#original-home-assistant-version) uses a different, unofficial source.
-
-The [Seeed 7.09-inch XIAO kit](https://www.seeedstudio.com/XIAO-ePaper-DIY-Kit-7-09inch-Color-ePaper-Display-p-7074.html) connects directly to the [Google Photos Ambient API](https://developers.google.com/photos/ambient/guides/configure-your-app) over Wi-Fi. This version needs no shared album link, home server or VPN. The original Home Assistant option appears below. Keep the privacy rules below for both builds. **Never commit OAuth downloads, signing keys, setup credentials, tokens or settings images.**
-
-### Google Auth Platform branding
-
-Use **PhotoFrame** as the name and your monitored Google account for support. The public [homepage](https://photoframe.koz2.net/), [privacy policy](https://photoframe.koz2.net/privacy) and [terms of service](https://photoframe.koz2.net/terms) are served by the Cloudflare Worker in `site/worker.mjs`. The [120 × 120 PNG](https://photoframe.koz2.net/logo.png) is available for optional logo verification. The Worker serves only public content. It has no OAuth callbacks, credentials or album access. Domain verification and Google approval are separate from hosting.
-
-### Prepare before the display arrives
-
-1. After partner acceptance, enable Google Photos Ambient API in the approved project. In Google Auth Platform select External, add your account for testing and request only `https://www.googleapis.com/auth/photosambient.mediaitems`. Create a **TVs and Limited Input devices** client. Save the downloaded JSON outside this checkout.
-2. In [Audience](https://console.cloud.google.com/auth/audience), select the correct project and check its publishing status. [External testing tokens expire after seven days](https://developers.google.com/identity/protocols/oauth2#expiration). For unattended use move to **In production** and authorize again. Google may require verification for public distribution. Publishing an OAuth app does not publish your album.
-3. From a clean checkout on your Mac or Linux computer, run the following commands. Keep the same signing identity for all builds.
+1. Install the PhotoFrame app using this repository in Home Assistant. In **Open Web UI** enter the private album link and select **Save and sync**. Wait for portraits in the gallery. Do not enter the link into the installer.
+2. The tunnel must use the app’s internal hostname (for this repository `http://cd8aebe1-photoframe:8100`). Protect the hostname with a Cloudflare custom rule rejecting unverified, revoked or nonmatching SHA-256 client certificates and any request outside the two exact GET paths. Never publish a host port. Ingress is the only management channel. Certificate renewal requires updating both the pin and USB pairing before expiry.
+3. After enrollment and **Test secure delivery**, save the private pairing file outside this checkout. From a clean checkout on macOS or Linux, substitute its actual path below. Run these commands only on a trusted computer.
 
 ```sh
 python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r esphome/requirements.txt
 python esphome/frame.py init
-python esphome/frame.py check --client /private/path/client.json
+python esphome/frame.py check --pairing /private/path/PhotoFrame-pairing.json
 ```
 
-Scan the two terminal QR codes privately. Authorize your own app, then select only **Photo Frame**. The check creates a temporary device, refreshes the token, samples up to four portraits and tests for a baseline 1200×1600 color JPEG up to 2 MiB. It keeps images in memory and attempts to remove only that temporary device on exit. If interrupted, remove any abandoned registration in Google Photos. A successful desktop check cannot prove ROM decoding on the board.
+The desktop check authenticates to both routes and verifies length, palette and CRC before flashing. The pairing file contains the private client key, public certificate and origin credential. Do not share it. It contains no album link.
 
 **Signing key** — Back up `~/.photoframe/` in encrypted private storage before flashing. Initialization imports the previous local `esphome/signing.pem` if present or generates an RSA-3072 key once. The utility pins its public fingerprint locally. On a new computer restore both files before running any build. Losing the key requires a USB reflash. Never upload this directory, device settings, or OAuth credentials. Use `python esphome/frame.py build` for a signed build without connecting USB.
 
 ### Install on a new frame
 
-Connect the XIAO by USB and replace PORT with its serial path. The installer asks for a new Google grant and a 12–63 character printable ASCII setup password. It validates a portrait and the signed application before flashing. **This replaces the firmware and settings partition.** Credentials are stored in unencrypted flash. Revoke access and erase the board before disposal.
+Connect the XIAO by USB and replace PORT with its serial path. The installer checks the connection, prompts for a 12–63 character printable ASCII hotspot password, and verifies the signed application. **This replaces the firmware and settings partition.** Credentials are stored in unencrypted flash. Delete the local pairing file after installation. Revoke the certificate, remove its pin and erase the board before disposal. Cached photos and credentials are unencrypted in flash.
 
 ```sh
-python esphome/frame.py install --client /private/path/client.json --port PORT
+python esphome/frame.py install --pairing /private/path/PhotoFrame-pairing.json --port PORT
 ```
 
 Join **PhotoFrame-Setup** with your chosen password and visit http://192.168.4.1 if needed. The portal returns after 20 seconds of connection failure. Power-cycle for a five-minute setup window. Timer wakes allow 45 seconds. The portal saves a replacement network.
@@ -52,13 +44,13 @@ Increase the numeric release in `esphome/frame.yaml`, run tests and push to main
 
 Run `python esphome/test_pair.py` and `python esphome/test_frame.py` for offline checks. The publication tests use a simulated GitHub CLI.
 
-Cold starts and KEY1 allow manual refresh. Timer wakes follow Seattle weekdays 09:00–17:00 inclusive. The frame samples up to 50 curated items, tries up to four portrait downloads, and requests cropped 1200×1600 JPEGs. The ROM decoder requires baseline JPEG. One spare is eligible for less than 55 minutes and consumed on fallback. Otherwise the last image remains on the panel. Flash bytes can remain until erased or replaced. No remote gallery is provided.
+Cold starts and KEY1 allow immediate refresh. On first success the frame also requests a spare. It retains up to twelve portraits in flash, rotates verified copies on missed connections and leaves the screen unchanged if no other picture is available. Deleting an image from the gallery does not erase offline copies. The previous Ambient API experiment requires Google partner approval and is no longer the installation path.
 
-**On-device dithering (0.5.1)** — Google crops the portrait. The ESP32-S3 converts it to six inks using Floyd–Steinberg error diffusion. It buffers up to 16 RGB rows and two rows of errors in 72,036 bytes of additional PSRAM. Errors carry across JPEG block boundaries. Run the synthetic full-frame test from the repository root with `cc -std=c11 -O2 esphome/test_ink.c -o /tmp/test_ink && /tmp/test_ink`.
+**Validation status** — Signed ESP32-S3 build and desktop tests pass. Physical display, Wi-Fi, sleep, cache recovery and OTA still need bench testing.
 
-**Validation status** — ESP32-S3 build, signed image verification, synthetic pairing and full-frame dithering tests passed. Live OAuth access, Wi-Fi, clock retention, panel colors, cache recovery and OTA still need bench tests. Do not rely on this firmware away from USB until those pass.
+## Legacy Tailscale installation
 
-## Original Home Assistant version
+The sections below describe the original ESP-IDF transport. Gallery, album privacy and repository rules also apply to the mTLS build. Skip Tailscale enrollment and the legacy firmware queue for mTLS.
 
 PhotoFrame turns the [Seeed Studio XIAO ePaper DIY Kit – 7.09″ Color ePaper Display](https://www.seeedstudio.com/XIAO-ePaper-DIY-Kit-7-09inch-Color-ePaper-Display-p-7074.html) into a battery-powered photo frame you can manage from home. Add portraits to a shared Google Photos album and the frame can display them on your desk at work, even when it’s on guest Wi-Fi.
 

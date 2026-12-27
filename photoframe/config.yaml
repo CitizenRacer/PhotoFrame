@@ -1,5 +1,5 @@
 name: PhotoFrame
-version: "0.5.1"
+version: "0.5.2"
 slug: photoframe
 description: Serve portrait photographs to a Seeed Spectra 6 through a dedicated Cloudflare mTLS endpoint
 url: https://github.com/CitizenRacer/PhotoFrame
@@ -10,7 +10,7 @@ startup: application
 boot: auto
 init: true
 map:
-  - type: addon_config
+  - type: app_config
     read_only: true
 options: {}
 schema: {}

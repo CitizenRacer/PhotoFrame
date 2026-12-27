@@ -9,19 +9,7 @@ from PIL import Image
 import frame
 
 
-def sample(size=(1200, 1600), progressive=False):
-    """Produce JPEGs with the same dimensions and encoding constraints as the frame."""
-    output = BytesIO()
-    Image.new("RGB", size, "blue").save(output, "JPEG", progressive=progressive)
-    return output.getvalue()
-
-
 class Installer(unittest.TestCase):
-    def test_formats(self):
-        self.assertTrue(frame.compatible(sample()))
-        for data in (sample((1600, 1200)), sample(progressive=True), sample()[:500], b'x'*(2**21+1)):
-            self.assertFalse(frame.compatible(data))
-
     def test_signer(self):
         # Never use the owner's key during automated tests.
         with tempfile.TemporaryDirectory() as tmp:
@@ -53,8 +41,8 @@ class Installer(unittest.TestCase):
         # out of command arguments, including a failure before the first write.
         with tempfile.TemporaryDirectory() as tmp:
             client = Path(tmp)/"example.json"
-            client.write_text('{"installed":{"client_id":"sample","client_secret":"fixture"}}')
-            argv = ["frame.py", "install", "--client", str(client), "--port", "test-usb"]
+            client.write_text('{"origin":"fixture","key":"example","cert":"sample"}')
+            argv = ["frame.py", "install", "--pairing", str(client), "--port", "test-usb"]
             with patch.object(frame.sys, "argv", argv), patch.object(
                     frame.pair, "pair", return_value={"refresh": "fixture"}), patch.object(
                     frame, "preflight") as check, patch.object(frame, "build",
@@ -86,23 +74,26 @@ class Installer(unittest.TestCase):
                     frame.subprocess, "run", side_effect=fake_run):
                 frame.publish(b"sample")
 
-    def test_selection(self):
-        # Skip landscape, square and foreign URLs. Do not send Google auth to the media host.
-        def item(w, h, host):
-            return {"mediaFile": {"baseUrl": "https://"+host+"/test", "mimeType": "image/jpeg",
-                                  "mediaFileMetadata": {"width": w, "height": h}}}
-        host = "lh3.googleusercontent.com"
-        items = [item(2, 1, host), item(1, 1, host), item(1, 2, "example.org"), item(1, 2, host)]
-        replies = [{"access_token": "dummy"}, {"mediaSources": [{"displayName": "Photo Frame"}]},
-                   {"mediaItems": items}]
-        response = MagicMock(status_code=200, raw=BytesIO(sample()))
-        with patch.object(frame.pair, "call", side_effect=replies), patch.object(frame.requests, "get") as get:
-            get.return_value.__enter__.return_value = response
-            frame.preflight(dict.fromkeys(("client", "secret", "refresh", "device"), "demo"))
-            self.assertEqual(get.call_count, 1)
-            self.assertEqual(get.call_args.args[0], "https://"+host+"/test=w1200-h1600-c")
-            self.assertNotIn("Authorization", get.call_args.kwargs["headers"])
+    def test_slots(self):
+        # Validate the wire format and fail closed on a bad CRC or redirect.
+        import zlib
+        pixels = bytes([0x15])*960000
+        data = b"PF01"+len(pixels).to_bytes(4, "big")+zlib.crc32(pixels).to_bytes(4, "big")+pixels
+        fields = dict(cert="test", key="fixture", origin="a"*64)
+        with patch.object(frame.requests, "Session") as session:
+            get = session.return_value.__enter__.return_value.get
+            response = get.return_value.__enter__.return_value
+            response.status_code = 200
+            response.raw.read.return_value = data
+            frame.preflight(fields)
+            self.assertEqual(get.call_count, 2)
             self.assertFalse(get.call_args.kwargs["allow_redirects"])
+            response.raw.read.return_value = data[:-1]+bytes([1])
+            with self.assertRaises(SystemExit):
+                frame.preflight(fields)
+            response.status_code = 302
+            with self.assertRaises(SystemExit):
+                frame.preflight(fields)
 
 
 if __name__ == "__main__":

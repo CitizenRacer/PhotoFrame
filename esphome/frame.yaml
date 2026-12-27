@@ -1,6 +1,6 @@
-# Standalone Google Photos client. Keep the release numeric for OTA.
+# Home Assistant mTLS client. Keep the release numeric for OTA.
 substitutions:
-  release: "0.5.1"
+  release: "0.6.0"
   signing_path: signing.pem
 esphome:
   name: ambient-frame

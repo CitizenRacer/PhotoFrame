@@ -2,7 +2,6 @@
 import argparse
 import getpass
 import hashlib
-from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -10,12 +9,10 @@ import re
 import subprocess
 import sys
 import tempfile
-from urllib.parse import urlsplit, quote
 
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from cryptography.exceptions import InvalidSignature
-from PIL import Image
 import requests
 
 import pair
@@ -88,53 +85,32 @@ def build():
     return factory, ota
 
 
-def compatible(data):
-    """The S3 ROM needs baseline JPEG, 8-bit color, and an exact panel-sized crop."""
-    if len(data) > 2**21:
-        return False
-    try:
-        with Image.open(BytesIO(data)) as im:
-            if (im.format != "JPEG" or im.size != (1200, 1600) or im.mode != "RGB"
-                    or im.info.get("progressive") or im.info.get("progression")):
-                return False
-            im.load()
-            return True
-    except (OSError, ValueError, Image.DecompressionBombError):
-        return False
-
-
 def preflight(fields):
-    """Exercise the frame's refresh grant, curated list and JPEG URL, entirely in memory."""
-    token = pair.call("POST", pair.OAUTH+"token", data={
-        "grant_type": "refresh_token", "client_id": fields["client"],
-        "client_secret": fields["secret"], "refresh_token": fields["refresh"]})
-    headers = {"Authorization": "Bearer "+token["access_token"]}
-    device = pair.call("GET", pair.API+"devices/"+quote(fields["device"], safe=""), headers=headers)
-    sources = device.get("mediaSources", [])
-    if len(sources) != 1 or sources[0].get("displayName") != "Photo Frame":
-        raise SystemExit("Select only Photo Frame in Google Photos.")
-    page = pair.call("GET", pair.API+"mediaItems", headers=headers,
-                     params={"deviceId": fields["device"], "pageSize": 50})
-    attempts = 0
-    for item in page.get("mediaItems", []):
-        file = item.get("mediaFile", {})
-        meta = file.get("mediaFileMetadata", {})
-        url = file.get("baseUrl", "")
-        if not (0 < meta.get("width", 0) < meta.get("height", 0)
-                and file.get("mimeType", "").startswith("image/")
-                and url.startswith("https://") and
-                (urlsplit(url).hostname or "").endswith(".googleusercontent.com")):
-            continue
-        # Signed media URLs are self-contained. Never forward the bearer token.
-        with requests.get(url+"=w1200-h1600-c", headers={"Accept": "image/jpeg"},
-                          stream=True, allow_redirects=False, timeout=20) as response:
-            if response.status_code == 200 and compatible(response.raw.read(2**21+1)):
-                print("PASS token refresh, selected album and baseline 1200x1600 portrait")
-                return
-        attempts += 1
-        if attempts == 4:
-            break
-    raise SystemExit("No compatible portrait found in this sample. Check album and JPEG format.")
+    """Test both read-only slots using the same credentials the device will use."""
+    import zlib
+    if set(fields) != {"cert", "key", "origin"} or not re.fullmatch("[0-9a-f]{64}", fields["origin"]):
+        raise SystemExit("Expected a PhotoFrame USB pairing export")
+    with tempfile.TemporaryDirectory() as tmp, requests.Session() as session:
+        # No environment proxies, netrc credential substitution or redirects.
+        session.trust_env = False
+        for name in ("cert", "key"):
+            if "|" in fields[name]:
+                raise SystemExit("Malformed PEM file")
+            (Path(tmp)/name).write_text(fields[name])
+        session.cert = (str(Path(tmp)/"cert"), str(Path(tmp)/"key"))
+        for slot in ("current", "next"):
+            with session.get("https://frame-api.koz2.net/v1/"+slot, stream=True, timeout=30,
+                             headers={"Authorization": "Bearer "+fields["origin"]},
+                             allow_redirects=False) as response:
+                if response.status_code != 200:
+                    raise SystemExit(f"Delivery returned HTTP {response.status_code}. Check pairing and album sync.")
+                raw = response.raw.read(960013)
+                if (len(raw) != 960012 or raw[:8] != b"PF01"+(960000).to_bytes(4, "big")
+                        or int.from_bytes(raw[8:12], "big") != zlib.crc32(raw[12:])
+                        or any((b >> 4) not in (0,1,2,3,5,6) or (b & 15) not in (0,1,2,3,5,6)
+                               for b in raw[12:])):
+                    raise SystemExit("Invalid photo packet")
+    print("PASS mTLS, origin authentication and both six-color portraits")
 
 
 def publish(ota):
@@ -167,7 +143,7 @@ def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["init", "check", "install", "build", "publish"])
-    parser.add_argument("--client", type=Path)
+    parser.add_argument("--pairing", type=Path)
     parser.add_argument("--port")
     args = parser.parse_args()
     if args.action == "init":
@@ -175,14 +151,14 @@ def main():
         print("Signing identity ready. Back up ~/.photoframe privately.")
         return
     if args.action in ("check", "install"):
-        if not args.client or (args.action == "install" and not args.port):
-            parser.error("Specify --client and, for installation, --port")
-        client = json.loads(args.client.read_text())["installed"]
-        if args.action == "check":
-            pair.pair(client["client_id"], client["client_secret"], test=preflight)
-            return
-        fields = pair.pair(client["client_id"], client["client_secret"])
+        if not args.pairing or (args.action == "install" and not args.port):
+            parser.error("Specify --pairing and, for installation, --port")
+        fields = json.loads(args.pairing.read_text())
         preflight(fields)
+        if args.action == "check":
+            return
+        # One CSV row per PEM value. Restore original line breaks on the frame.
+        fields = {k: v.replace("\n", "|") for k, v in fields.items()}
         password = getpass.getpass("Choose a private setup hotspot password: ")
         if not (12 <= len(password) <= 63 and password.isascii() and password.isprintable()
                 and password == password.strip() and password == getpass.getpass("Confirm: ")):

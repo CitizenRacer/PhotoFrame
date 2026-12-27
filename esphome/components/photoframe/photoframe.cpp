@@ -1,5 +1,4 @@
-// All transfers originate here. Google credentials stay in the USB settings
-// partition, outside the application binary and ESPHome preferences.
+// Outbound photo requests use Cloudflare mTLS and a private origin token.
 #include "photoframe.h"
 #include "esphome/core/application.h"
 #include "esphome/core/log.h"
@@ -10,127 +9,32 @@
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
 #include "esp_random.h"
-#include "esp_rom_crc.h"
+
 #include "esphome/core/hal.h"
 #include "esp_sleep.h"
 #include "esp_timer.h"
 #include "driver/rtc_io.h"
 #include "nvs_flash.h"
-#include "cJSON.h"
+#include "esp_heap_caps.h"
 #include "rotation.h"
 #include <memory>
 #include <string>
 #include <vector>
 
 extern "C" bool panel_show(const uint8_t *);
-extern "C" bool decode_photo(const uint8_t *, size_t, uint8_t *);
+
 
 namespace esphome::photoframe {
 using std::string;
 static const char *TAG="ambient";
-static constexpr size_t FRAME=960000, LIMIT=2*1024*1024;
-static RTC_DATA_ATTR uint32_t last_id, spare_id, spare_crc;
-static RTC_DATA_ATTR time_t cached_at, planned;
 static nvs_handle_t settings;
-static bool denied;
+
 
 static string value(const char *key) {
   size_t size=0;
   if(nvs_get_str(settings,key,nullptr,&size) || !size || size>4096) return {};
   std::vector<char> buf(size);
   return nvs_get_str(settings,key,buf.data(),&size) ? "" : buf.data();
-}
-
-// URL encode both refresh tokens and opaque API identifiers.
-static string escape(const string &input) {
-  string out;
-  for(unsigned char c:input){
-    if(isalnum(c) || c=='-' || c=='_' || c=='.') out+=c;
-    else {
-      const char *hex="0123456789ABCDEF";
-      out+='%'; out+=hex[c>>4]; out+=hex[c&15];
-    }
-  }
-  return out;
-}
-
-// Never follow redirects carrying a token or print a signed URL. Accept only
-// complete HTTPS responses, bounded separately for metadata and JPEGs.
-static size_t request(const string &url, uint8_t *buf, size_t cap,
-                      const string &bearer="", const string &form="") {
-  esp_http_client_config_t cfg{};
-  cfg.url=url.c_str();
-  cfg.crt_bundle_attach=esp_crt_bundle_attach;
-  cfg.disable_auto_redirect=true;
-  cfg.timeout_ms=12000;
-  cfg.buffer_size_tx=8192;
-  auto http=esp_http_client_init(&cfg);
-  if(!http) return 0;
-  if(!bearer.empty()) esp_http_client_set_header(http,"Authorization",("Bearer "+bearer).c_str());
-  if(!form.empty()){
-    esp_http_client_set_method(http,HTTP_METHOD_POST);
-    esp_http_client_set_header(http,"Content-Type","application/x-www-form-urlencoded");
-  } else if(bearer.empty()) esp_http_client_set_header(http,"Accept","image/jpeg");
-  size_t used=0;
-  if(!esp_http_client_open(http,form.size()) &&
-     (form.empty() || esp_http_client_write(http,form.data(),form.size())==(int)form.size())){
-    auto len=esp_http_client_fetch_headers(http);
-    int status=esp_http_client_get_status_code(http);
-    if(status==401 || status==403 || (status==400 && !form.empty())) denied=true;
-    if(status==200 && len>=0 && len<=(int64_t)cap){
-      int64_t until=esp_timer_get_time()+45000000;
-      while(used<cap && esp_timer_get_time()<until){
-        int got=esp_http_client_read(http,(char *)buf+used,std::min(cap-used,size_t(4096)));
-        if(got<=0) break;
-        used+=got;
-      }
-      if(!esp_http_client_is_complete_data_received(http)) used=0;
-    }
-  }
-  esp_http_client_cleanup(http);
-  return used;
-}
-
-using Json=std::unique_ptr<cJSON,decltype(&cJSON_Delete)>;
-static Json json(uint8_t *buf,const string &url,const string &token="",const string &form=""){
-  size_t n=request(url,buf,128*1024,token,form);
-  buf[n]=0;
-  return Json(n?cJSON_Parse((char *)buf):nullptr,cJSON_Delete);
-}
-static cJSON *field(cJSON *obj,const char *name){return cJSON_GetObjectItemCaseSensitive(obj,name);}
-static string str(cJSON *obj,const char *name){
-  auto s=cJSON_GetStringValue(field(obj,name));
-  return s?s:"";
-}
-
-// Google returns a curated page for the sources chosen during pairing.
-// Keep only portrait stills and skip the image already on the panel.
-struct Photo { string url; uint32_t id; };
-static std::vector<Photo> list(uint8_t *buf) {
-  std::vector<Photo> photos;
-  auto auth=json(buf,"https://oauth2.googleapis.com/token","",
-    "grant_type=refresh_token&client_id="+escape(value("client"))+
-    "&client_secret="+escape(value("secret"))+"&refresh_token="+escape(value("refresh")));
-  auto token=str(auth.get(),"access_token");
-  if(token.empty()) return photos;
-  auto page=json(buf,"https://photosambient.googleapis.com/v1/mediaItems?pageSize=50&deviceId="+
-                  escape(value("device")),token);
-  cJSON *item;
-  cJSON_ArrayForEach(item,field(page.get(),"mediaItems")){
-    auto file=field(item,"mediaFile"), meta=field(file,"mediaFileMetadata");
-    auto width=cJSON_GetNumberValue(field(meta,"width"));
-    auto height=cJSON_GetNumberValue(field(meta,"height"));
-    auto url=str(file,"baseUrl"), id=str(item,"id");
-    if(!(width>0 && width<height) || str(file,"mimeType").find("image/")!=0 ||
-       id.empty() || url.find("https://")!=0) continue;
-    auto host=url.substr(8,url.find('/',8)-8);
-    const string suffix=".googleusercontent.com";
-    if(host.size()<=suffix.size() || host.compare(host.size()-suffix.size(),suffix.size(),suffix)) continue;
-    uint32_t hash=2166136261u;
-    for(unsigned char c:id) hash=(hash^c)*16777619u;
-    if(hash && hash!=last_id) photos.push_back({url+"=w1200-h1600-c",hash});
-  }
-  return photos;
 }
 
 // Read only the descriptor until a newer matching release is available.
@@ -171,54 +75,89 @@ static void update(){
   if(esp_https_ota_finish(handle)==ESP_OK) esp_restart();
 }
 
-// One short-lived spare survives deep sleep. The RTC commit marker is written
-// last, so interrupted writes and cold boots never authorize stale pixels.
-static void rotate(bool online){
-  auto partition=esp_partition_find_first(ESP_PARTITION_TYPE_DATA,esp_partition_subtype_t(0x40),"photos");
-  constexpr size_t span=0xeb000;
-  auto pixels=(uint8_t *)heap_caps_malloc(FRAME,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
-  auto buf=online?(uint8_t *)heap_caps_malloc(LIMIT,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT):nullptr;
-  if(!pixels){free(buf);return;}
-  auto photos=buf?list(buf):std::vector<Photo>{};
-  uint32_t shown=0;
-  unsigned tries=0;
-  while(!photos.empty() && tries++<4){
-    size_t i=esp_random()%photos.size();
-    auto photo=photos[i];
-    photos.erase(photos.begin()+i);
-    if(photo.id==shown) continue;
-    size_t n=request(photo.url,buf,LIMIT);
-    if(!n || !decode_photo(buf,n,pixels)) continue;
-    if(!shown){
-      if(!panel_show(pixels)) break;
-      last_id=shown=photo.id;
-      ESP_LOGI(TAG,"Displayed new portrait");
-      // Never prefetch across a night or weekend.
-      if(!partition || next_wake(time(nullptr))-time(nullptr)>1800) break;
-    } else {
-      spare_id=0;
-      if(!esp_partition_erase_range(partition,0,span) &&
-         !esp_partition_write(partition,0,pixels,FRAME)){
-        spare_crc=esp_rom_crc32_le(0,pixels,FRAME);
-        cached_at=time(nullptr);
-        spare_id=photo.id;
+// The server sends the same PF01 wire format as the original frame. Share
+// its exact CRC, palette checks and twelve-slot flash implementation.
+#include "cache.h"
+static RTC_DATA_ATTR cursor current;
+static RTC_DATA_ATTR time_t planned;
+static const esp_partition_t *store;
+
+static bool load_bytes(size_t offset,void *dst,size_t n){
+  return store && esp_partition_read(store,offset,dst,n)==ESP_OK;
+}
+static bool save_bytes(size_t offset,const void *src,size_t n){
+  return store && esp_partition_write(store,offset,src,n)==ESP_OK;
+}
+static bool wipe_slot(size_t offset){
+  return store && esp_partition_erase_range(store,offset,STRIDE)==ESP_OK;
+}
+
+struct Transfer { esp_http_client_handle_t http; int64_t deadline; };
+static int read_body(void *ctx,uint8_t *dst,size_t n){
+  auto *transfer=static_cast<Transfer *>(ctx);
+  if(esp_timer_get_time()>transfer->deadline) return -1;
+  return esp_http_client_read(transfer->http,reinterpret_cast<char *>(dst),n);
+}
+
+// Credentials are local to this HTTPS connection. Never send them to GitHub,
+// a redirect, or a server whose certificate or hostname fails validation.
+static bool fetch(uint8_t *pixels,bool ahead){
+  auto cert=value("cert"),key=value("key"),token=value("origin");
+  if(cert.empty() || key.empty() || token.size()!=64) return false;
+  // USB provisioning stores PEM lines in one CSV-safe NVS string.
+  for(auto &c:cert) if(c=='|') c='\n';
+  for(auto &c:key) if(c=='|') c='\n';
+  esp_http_client_config_t cfg{};
+  cfg.url=ahead?"https://frame-api.koz2.net/v1/next":"https://frame-api.koz2.net/v1/current";
+  cfg.crt_bundle_attach=esp_crt_bundle_attach;
+  cfg.client_cert_pem=cert.c_str();
+  cfg.client_key_pem=key.c_str();
+  cfg.disable_auto_redirect=true;
+  cfg.timeout_ms=15000;
+  cfg.buffer_size=4096;
+  auto http=esp_http_client_init(&cfg);
+  if(!http) return false;
+  Transfer transfer{http,esp_timer_get_time()+60000000LL};
+  bool ok=false;
+  if(!esp_http_client_set_header(http,"Authorization",("Bearer "+token).c_str()) &&
+     !esp_http_client_open(http,0)){
+    auto length=esp_http_client_fetch_headers(http);
+    int status=esp_http_client_get_status_code(http);
+    // Cloudflare may reframe a fixed-length response as chunked.
+    if(status==200 && (length==FRAME_BYTES+12 || esp_http_client_is_chunked_response(http))){
+      ok=receive_frame(read_body,&transfer,pixels,FRAME_BYTES);
+      if(ok && esp_http_client_is_chunked_response(http)){
+        char extra;
+        ok=esp_http_client_read(http,&extra,1)==0 && esp_http_client_is_complete_data_received(http);
       }
-      break;
     }
+    if(!ok) ESP_LOGW(TAG,"Photo response unavailable or invalid (HTTP %d)",status);
   }
-  auto now=time(nullptr);
-  if(partition && spare_id && (!shown || denied || now<cached_at || now-cached_at>=3300)){
-    if(!shown && !denied && now>=cached_at && now-cached_at<3300 && spare_id!=last_id &&
-       !esp_partition_read(partition,0,pixels,FRAME) && spare_crc==esp_rom_crc32_le(0,pixels,FRAME)
-       && panel_show(pixels)){
-      last_id=shown=spare_id;
-      ESP_LOGI(TAG,"Displayed offline spare");
+  esp_http_client_cleanup(http);
+  return ok;
+}
+
+static void rotate(bool online){
+  store=esp_partition_find_first(ESP_PARTITION_TYPE_DATA,esp_partition_subtype_t(0x40),"photos");
+  if(store && store->size<SLOTS*STRIDE) store=nullptr;
+  scan_cache();
+  auto pixels=static_cast<uint8_t *>(heap_caps_malloc(FRAME_BYTES,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
+  if(!pixels) return;
+  cursor next=current;
+  bool fresh=online && fetch(pixels,false);
+  if(fresh){
+    uint32_t crc=frame_crc(pixels);
+    next={remember(pixels,crc),crc,true};
+    fresh=!current.valid || current.crc!=crc;
+  }
+  if(fresh || fallback(pixels,&next)){
+    if(panel_show(pixels)){
+      current=next;
+      ESP_LOGI(TAG,"Displayed %s portrait",fresh?"new":"cached");
     }
-    spare_id=0;
-    esp_partition_erase_range(partition,0,span);
-  }
-  if(!shown) ESP_LOGW(TAG,"No usable new portrait, keeping current display");
-  free(buf);
+  } else ESP_LOGW(TAG,"Keeping existing portrait");
+  // Reuse the buffer only after the panel is done. Seed a spare on first contact.
+  if(fresh && store && sequence<=1 && fetch(pixels,true)) remember(pixels,frame_crc(pixels));
   free(pixels);
 }
 
@@ -240,7 +179,7 @@ void Frame::setup(){
   tzset();
   if(nvs_flash_init_partition("settings") ||
      nvs_open_from_partition("settings","ambient",NVS_READONLY,&settings) ||
-     value("portal").size()<12 || value("refresh").empty()){
+     value("portal").size()<12 || value("key").empty() || value("cert").empty() || value("origin").size()!=64){
     ESP_LOGW(TAG,"USB pairing required, radio disabled");
     done=true;
     return;

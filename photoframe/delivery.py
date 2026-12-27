@@ -87,6 +87,15 @@ class Delivery(http.server.BaseHTTPRequestHandler):
 
 
 def probe(data):
+    # The first fetch feeds the display and the second seeds offline rotation.
+    for slot in ("current", "next"):
+        result = _probe_slot(data, slot)
+        if result:
+            return result
+    return "Authenticated. Both portrait lengths and checksums passed."
+
+
+def _probe_slot(data, slot):
     """Exercise the public host from HA. Only a safe status returns to ingress."""
     import http.client
     import ssl
@@ -96,7 +105,7 @@ def probe(data):
     client = http.client.HTTPSConnection("frame-api.koz2.net", context=context, timeout=25)
     try:
         secret = (data/"origin-key").read_text()
-        client.request("GET", "/v1/current", headers={"Authorization": "Bearer "+secret})
+        client.request("GET", "/v1/"+slot, headers={"Authorization": "Bearer "+secret})
         response = client.getresponse()
         if response.status == 503 and response.getheader("X-PhotoFrame") == "1":
             return "Authenticated. Waiting for a cached portrait."
@@ -106,6 +115,6 @@ def probe(data):
         if (len(raw) != 960012 or raw[:8] != b"PF01"+(960000).to_bytes(4, "big")
                 or zlib.crc32(raw[12:]) != int.from_bytes(raw[8:12], "big")):
             return "Invalid photo packet."
-        return "Authenticated. Portrait length and checksum passed."
+        return None
     finally:
         client.close()

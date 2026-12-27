@@ -1,4 +1,4 @@
-"""Build the direct Google Photos client with the shared panel driver."""
+"""Build the Cloudflare mTLS client with the shared panel driver."""
 import esphome.codegen as cg
 import esphome.config_validation as cv
 from esphome.components import esp32
@@ -14,6 +14,7 @@ async def to_code(config):
     # Reuse the hardware driver and Seattle scheduling code from the IDF build.
     from pathlib import Path
     shared = Path(__file__).resolve().parents[3] / "firmware/main"
-    for name in ("panel.c", "rotation.h"):
+    for name in ("panel.c", "rotation.h", "cache.h"):
         esp32.add_extra_build_file("src/" + name, shared / name)
+    esp32.add_extra_build_file("src/receiver.h", shared.parents[1] / "receiver.h")
     await cg.register_component(cg.new_Pvariable(config["id"]), config)
