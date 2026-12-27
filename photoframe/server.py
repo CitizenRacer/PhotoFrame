@@ -10,6 +10,11 @@ import zlib
 from pathlib import Path
 from PIL import Image, ImageOps
 
+if __package__:
+    from . import ota
+else:
+    import ota
+
 
 # Panel index 4 is reserved. Pillow uses contiguous palette indices.
 INKS = [0, 1, 2, 3, 5, 6]
@@ -76,12 +81,24 @@ class Frame(socketserver.BaseRequestHandler):
             # tomorrow's or the next slot's image for the device cache.
             self.request.settimeout(0.75)
             try:
-                ahead = int(self.request.recv(1) == b"N")
+                command = self.request.recv(1)
+                if command in (b"U", b"T") and hasattr(self.server, "ota_root"):
+                    # Read the 32-byte ESP app version even across fragmented TCP.
+                    data = bytearray(command)
+                    while len(data) < 33:
+                        part = self.request.recv(33-len(data))
+                        if not part:
+                            return
+                        data.extend(part)
+                    self.request.settimeout(60)
+                    self.request.sendall(ota.reply(self.server.ota_root, bytes(data)))
+                    return
+                ahead = int(command == b"N")
             except TimeoutError:
                 ahead = 0
             self.request.settimeout(30)
             self.request.sendall(packet(self.server.folder, int(time.time()), ahead))
-        except OSError:
+        except (OSError, ValueError):
             pass
 
 

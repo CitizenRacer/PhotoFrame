@@ -1,5 +1,9 @@
 """Supervisor-only setup and diagnostics. Stored credentials are write-only."""
 import http.server
+import html as markup
+import ota
+from email.parser import BytesParser
+from email.policy import default
 import ipaddress
 import json
 import re
@@ -120,6 +124,7 @@ def network():
                 ts("serve", "--bg", "--tcp=8080", "tcp://127.0.0.1:8080")
                 with socketserver.TCPServer(("127.0.0.1", 8080), server.Frame) as service:
                     service.folder = CACHE
+                    service.ota_root = DATA
                     status["vpn"] = "Server enrolled at " + str(ip)
                     service.serve_forever()
             except Exception:
@@ -137,6 +142,9 @@ class Setup(http.server.BaseHTTPRequestHandler):
 
     def page(self, note=""):
         count = sum(1 for _ in CACHE.glob("*.jpg"))
+        release, image = ota.staged(DATA)
+        report = DATA / "last-report"
+        last = markup.escape(report.read_text()) if report.exists() else "No check-in yet"
         html = f"""<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
         <title>PhotoFrame</title><style>body{{font:17px/1.5 system-ui;max-width:38em;margin:4% auto;
         padding:1em;color:#193342;background:#f4f8fa}}input,button{{padding:.7em;font:inherit}}
@@ -144,6 +152,15 @@ class Setup(http.server.BaseHTTPRequestHandler):
         border-radius:.4em}}label{{display:block;margin:1em 0}}</style>
         <h1>PhotoFrame</h1><p>Synthetic portrait conversion and checksum passed.</p>
         <p>Portraits cached: {count}<br>{status['sync']}<br>{status['vpn']}</p>
+        <section><h2>Frame firmware</h2>
+        <p>Last reported version: {last}<br>Staged release: {release or "None"}</p>
+        <p>Updates install on the next scheduled wake. Use a trusted PhotoFrame OTA .bin file.</p>
+        <form method="post" enctype="multipart/form-data">
+        <input type="hidden" name="csrf" value="{TOKEN}">
+        <input type="file" name="firmware" accept=".bin" required>
+        <button>Queue update</button></form>
+        <form method="post"><input type="hidden" name="csrf" value="{TOKEN}">
+        <button name="cancel" value="yes">Clear staged release</button></form></section>
         {login_link()}
         <strong>{note}</strong><form method="post" autocomplete="off">
         <input type="hidden" name="csrf" value="{TOKEN}">
@@ -167,11 +184,31 @@ class Setup(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         try:
             size = int(self.headers.get("Content-Length", "0"))
+            # Firmware uploads go through authenticated ingress, never the
+            # read-only tailnet socket. Ignore the client-supplied filename.
+            if self.headers.get_content_type() == "multipart/form-data":
+                if not 0 < size <= ota.LIMIT + 8192:
+                    raise ValueError()
+                head = ("Content-Type: " + self.headers["Content-Type"] + "\r\n\r\n").encode()
+                msg = BytesParser(policy=default).parsebytes(head + self.rfile.read(size))
+                form = {part.get_param("name", header="content-disposition"):
+                        part.get_payload(decode=True) for part in msg.iter_parts()}
+                if not secrets.compare_digest(form["csrf"], TOKEN.encode()):
+                    raise ValueError()
+                try:
+                    release = ota.inspect(form["firmware"])
+                except ValueError:
+                    return self.page("Invalid firmware. Select the PhotoFrame OTA binary.")
+                ota.replace(DATA / "release.bin", form["firmware"])
+                return self.page("Staged firmware " + release + " for the next wake.")
             if not 0 < size <= 8192:
                 raise ValueError()
             fields = parse_qs(self.rfile.read(size).decode(), max_num_fields=5)
             if not secrets.compare_digest(fields["csrf"][0], TOKEN):
                 raise ValueError()
+            if "cancel" in fields:
+                (DATA / "release.bin").unlink(missing_ok=True)
+                return self.page("Staged release cleared.")
             link = fields.get("album", [""])[0].strip()
             key = fields.get("key", [""])[0].strip()
             if link:

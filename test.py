@@ -153,3 +153,71 @@ with tempfile.TemporaryDirectory() as tmp:
     with patch.object(ui, "ts", return_value='{"AuthURL":"https://login.tailscale.com/a/fixture"}'):
         assert "Authorize photo-server" in ui.login_link()
     print("PASS: device approval origin validation")
+
+# Test the actual multipart UI and TCP update protocol. Use the ESP-IDF output
+# when available and a synthetic, structurally valid fixture on a fresh checkout.
+import hashlib
+import struct
+import socketserver
+from photoframe import ota
+
+binary = Path("firmware/build/photoframe.bin")
+if binary.exists():
+    release_image = binary.read_bytes()
+else:
+    fake = bytearray(1056)
+    fake[0:2] = bytes([0xe9, 1])
+    fake[12], fake[23] = 9, 1
+    struct.pack_into("<I", fake, 28, 988)
+    fake[32:36] = bytes.fromhex("3254cdab")
+    fake[48:53] = b"0.4.0"
+    fake[80:90] = b"photoframe"
+    fake[-32:] = hashlib.sha256(fake[:-32]).digest()
+    release_image = bytes(fake)
+
+release = ota.inspect(release_image)
+with tempfile.TemporaryDirectory() as tmp:
+    ui.CACHE = ui.DATA = Path(tmp)
+    with ui.http.server.HTTPServer(("127.0.0.1", 0), ui.Setup) as web:
+        def upload(image, csrf):
+            # Preserve arbitrary binary bytes including embedded CRLF.
+            body = (b'--testboundary\r\nContent-Disposition: form-data; name="csrf"\r\n\r\n' +
+                    csrf.encode() + b'\r\n--testboundary\r\nContent-Disposition: form-data; '
+                    b'name="firmware"; filename="ota.bin"\r\nContent-Type: application/octet-stream\r\n\r\n' +
+                    image + b'\r\n--testboundary--\r\n')
+            worker = threading.Thread(target=web.handle_request)
+            worker.start()
+            conn = http.client.HTTPConnection(*web.server_address, timeout=6)
+            conn.request("POST", "/", body, {"Content-Type":"multipart/form-data; boundary=testboundary"})
+            response = conn.getresponse().read()
+            conn.close()
+            worker.join()
+            return response
+
+        upload(release_image, "wrong")
+        assert ota.staged(ui.DATA)[0] == ""
+        assert b"Staged firmware" in upload(release_image, ui.TOKEN)
+        for invalid in (release_image[:-1], release_image + b"x", b"PK" + release_image[2:],
+                        release_image[:580] + b"bad" + release_image[583:]):
+            assert b"Invalid firmware" in upload(invalid, ui.TOKEN)
+        assert ota.staged(ui.DATA)[1] == release_image
+
+    with socketserver.TCPServer(("127.0.0.1", 0), server.Frame) as srv:
+        srv.ota_root = ui.DATA
+        def check(command, version):
+            worker = threading.Thread(target=srv.handle_request)
+            worker.start()
+            with socket.create_connection(srv.server_address, timeout=4) as sock:
+                sock.sendall(command + version.encode().ljust(32,b"\0"))
+                data = sock.makefile("rb").read()
+            worker.join()
+            assert data[:8] == struct.pack(">4sI", b"OTA1", len(data)-8)
+            return data[8:]
+
+        assert not check(b"T",release)
+        assert not (ui.DATA / "last-report").exists()
+        assert check(b"U","0.3.9") == release_image
+        assert not check(b"U",release)
+        assert (ui.DATA / "last-report").read_text().startswith(release+" at ")
+        assert not check(b"U","999.0.0")
+    print("PASS: OTA upload, CSRF, corruption, TCP delivery, trial, check-in and downgrade rejection")

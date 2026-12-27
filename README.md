@@ -10,7 +10,7 @@
 
 A home server converts Google Photos portraits for the Seeed 7.09-inch Spectra 6 kit. The ESP32-S3 wakes on guest Wi-Fi, fetches one frame over Tailscale and sleeps. The server runs as a Home Assistant app or a local Python process.
 
-**Hardware validation pending.** Tested with synthetic images and compiled for ESP-IDF 5.5.2. The physical display, live Google album and end-to-end tailnet connection still need validation.
+**Hardware validation pending.** Tested with synthetic images and compiled for ESP-IDF 5.5.2. Physical display operation, OTA boot recovery and the end-to-end frame connection still need hardware validation.
 
 ## Requirements for every commit
 
@@ -46,7 +46,18 @@ From a checkout, substitute your USB serial port for PORT.
 
 Alternatively, from the extracted prebuilt bundle run `python flash.py PORT` in the same ESP-IDF environment. USB provisioning asks for a private setup hotspot password (12–63 printable ASCII characters), server IPv4 and frame enrollment key. Save the hotspot password in your password manager. USB provisioning overwrites the settings partition, including any saved Wi-Fi profiles. Flashing firmware alone preserves settings. When upgrading from 0.2.x, run provisioning once to enable the hotspot, leaving the key blank if enrolled. Device credentials and cached photos are stored without hardware encryption. Revoke lost devices in Tailscale.
 
-## Wi-Fi setup from a phone (firmware 0.3.0)
+## Remote firmware updates (0.4.0 and newer)
+
+**First installation requires USB.** Start with the 0.4.0 or newer USB bundle. Earlier firmware has no OTA client and a different partition table. For a device already provisioned on 0.3.0, flash the new bootloader, partition table, application and initial OTA data using the supplied flash_args without rerunning provisioning. Never erase the whole flash during an upgrade if you want to preserve credentials and photos.
+
+1. Build a release with a higher numeric `PROJECT_VER` in `firmware/CMakeLists.txt` using the same partition layout and rollback settings. Use the resulting `firmware/build/photoframe.bin` or the matching standalone OTA binary. Only upload trusted builds. The image digest detects corruption but does not authenticate the publisher.
+2. From home, open the PhotoFrame app in Home Assistant. Under **Frame firmware** choose the application binary and click **Queue update**. The file persists across app restarts. Clear the staged release to cancel future downloads. Clearing cannot interrupt a transfer already in progress.
+3. The frame checks the configured Tailscale server on TCP 8080 before fetching a photograph. No button press, setup hotspot or direct inbound connection is required. A release queued after work waits for the next scheduled wake (normally 9 AM Seattle time on the next weekday). A sleeping frame cannot be contacted immediately.
+4. Refresh the app page to see the last reported version and UTC timestamp. This is a single-frame status report, not device attestation. A staged release stays available but a current or newer frame skips it. No network credentials or photos are included in the firmware file.
+
+Two 2 MiB app slots share the original 4 MiB firmware region. The client checks the chip, project, version and SHA-256 digest before writing the inactive slot. A trial image must reconnect to the server to confirm boot. Failure or reset during the trial triggers ESP-IDF rollback. A rejected build is skipped on the following checks. Upload a corrected build with a higher version. Bootloader, partition layout and settings changes still require USB. Maintain a trusted Tailscale policy and restrict access to Home Assistant administrators. The OTA endpoint is available only through authenticated Home Assistant ingress for uploads. The frame socket permits downloads and version reports only.
+
+## Wi-Fi setup from a phone (firmware 0.3.0 and newer)
 
 1. Setup starts once after USB provisioning. Later, with the frame asleep, hold **KEY1** for about five seconds after wake, then release. A tap still refreshes. Wait until an active display refresh finishes before pressing.
 2. Join **PhotoFrame-Setup** with the hotspot password. Stay connected if the phone reports no internet. Open **http://192.168.4.1** manually in your browser. The local page runs over the WPA2 hotspot and accepts one phone at a time.
@@ -74,4 +85,6 @@ Use Python 3.11+, Pillow and a C11 compiler. Use only synthetic data.
 
 The standalone server listens on loopback TCP 8080. Add `--sync` only on the home server with the secret supplied at runtime and a dedicated writable cache. Tailscale Serve forwards raw TCP to loopback. The app handles that automatically.
 
-Wire format is PF01 followed by a big-endian 32-bit length and CRC32, then 960,000 bytes of pixels, high nibble first. CRC detects corruption. Tailscale provides authentication and encryption. The receiver stages the whole frame in PSRAM before refreshing.
+The update request uses U (confirmed) or T (trial) plus a 32-byte NUL-padded version. The server returns OTA1, a big-endian 32-bit length and optional application bytes.
+
+Photo wire format is PF01 followed by a big-endian 32-bit length and CRC32, then 960,000 bytes of pixels, high nibble first. CRC detects corruption. Tailscale provides authentication and encryption. The receiver stages the whole frame in PSRAM before refreshing.

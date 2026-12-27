@@ -18,11 +18,14 @@
 #include "rotation.h"
 #include "cache.h"
 #include "wifi_profile.h"
+void verify_trial(bool healthy);
+void check_update(microlink_t *client, uint32_t ip, read_fn reader);
 bool setup_requested(void);
 void run_portal(const char *password);
 #include <stdlib.h>
 
 bool panel_show(const uint8_t *pixels);
+static const esp_partition_t *store;
 static char auth[192];
 static uint32_t server_ip;
 static int64_t deadline;
@@ -74,6 +77,7 @@ static bool network(void) {
     // USB provisioning arms exactly one automatic setup session. After a
     // timeout, return to normal sleep until KEY1 is held deliberately.
     if (get(settings,"setup_key",setup_key,sizeof setup_key)) {
+        if (!store || store->size < SLOTS*STRIDE || strlen(setup_key)<12) verify_trial(false);
         char first[4];
         bool initial=get(settings,"first",first,sizeof first) && !strcmp(first,"yes");
         if (held || initial) {
@@ -125,7 +129,6 @@ static void retire_key(void) {
 
 // Flash resides outside the firmware and settings partitions. A missing or
 // failed partition must not prevent display of a valid online photo.
-static const esp_partition_t *store;
 static RTC_DATA_ATTR cursor current;
 static RTC_DATA_ATTR time_t planned;
 static bool load_bytes(size_t offset, void *dst, size_t n) {
@@ -160,6 +163,10 @@ static bool download(uint8_t *pixels, cursor *next) {
     while (esp_timer_get_time() < deadline) {
         vTaskDelay(pdMS_TO_TICKS(500));
         if (!microlink_is_connected(client)) continue;
+        // Complete a queued update even if the album is temporarily empty.
+        deadline = esp_timer_get_time() + 120000000LL;
+        check_update(client, server_ip, tunnel_read);
+        deadline = esp_timer_get_time() + 90000000LL;
         valid = fetch_frame(client, pixels, false);
         if (valid) {
             uint32_t crc = frame_crc(pixels);
@@ -188,12 +195,14 @@ void app_main(void) {
     scan_cache();
     cursor next = current;
     bool online = pixels && network();
+
     time_t now = time(NULL);
     // Natural timer wakes respect work hours. Cold boot and KEY1 permit
     // immediate commissioning and manual checks on a weekend.
     bool due = esp_sleep_get_wakeup_cause() != ESP_SLEEP_WAKEUP_TIMER ||
                (now >= planned && scheduled_slot(now - now%1800));
     bool fresh = due && online && download(pixels, &next);
+    verify_trial(false); // A pending release failed its server check.
     esp_wifi_stop();
     if (fresh && current.valid && current.crc == next.crc) fresh = false;
     if (due && pixels && (fresh || fallback(pixels, &next))) {
