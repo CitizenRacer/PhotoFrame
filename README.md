@@ -6,6 +6,10 @@
 
 The [Seeed 7.09-inch XIAO kit](https://www.seeedstudio.com/XIAO-ePaper-DIY-Kit-7-09inch-Color-ePaper-Display-p-7074.html) connects directly to the [Google Photos Ambient API](https://developers.google.com/photos/ambient/guides/configure-your-app) over Wi-Fi. This version needs no shared album link, home server or VPN. The original Home Assistant option appears below. Keep the privacy rules below for both builds. **Never commit OAuth downloads, signing keys, setup credentials, tokens or settings images.**
 
+### Google Auth Platform branding
+
+Use **PhotoFrame** as the name and your monitored Google account for support. The public [homepage](https://photoframe.koz2.net/), [privacy policy](https://photoframe.koz2.net/privacy) and [terms of service](https://photoframe.koz2.net/terms) are served by the Cloudflare Worker in `site/worker.mjs`. The [120 × 120 PNG](https://photoframe.koz2.net/logo.png) is available for optional logo verification. The Worker serves only public content. It has no OAuth callbacks, credentials or album access. Domain verification and Google approval are separate from hosting.
+
 ### Prepare before the display arrives
 
 1. Enable Google Photos Ambient API in a personal project. In Google Auth Platform select External, add your account for testing and request only `https://www.googleapis.com/auth/photosambient.mediaitems`. Create a **TVs and Limited Input devices** client. Save the downloaded JSON outside this checkout.

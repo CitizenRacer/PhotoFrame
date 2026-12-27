@@ -42,3 +42,6 @@
 !/esphome/frame.py
 !/esphome/test_frame.py
 !/esphome/requirements.txt
+!/site/
+!/site/worker.mjs
+!/site/art.mjs
