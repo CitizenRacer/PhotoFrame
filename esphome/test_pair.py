@@ -6,6 +6,16 @@ import pair
 
 
 def check():
+    # A restricted API must fail before album selection without exposing the response.
+    with patch.object(pair.requests, "request") as request:
+        request.return_value.status_code = 403
+        request.return_value.json.return_value = {"error": {"message": "synthetic detail"}}
+        try:
+            pair.call("POST", pair.API+"devices")
+        except SystemExit as exc:
+            assert "Partner Program" in str(exc) and "synthetic detail" not in str(exc)
+        else:
+            raise AssertionError("Denied registration unexpectedly succeeded")
     replies = [
         dict(verification_url="https://google.com/device", user_code="demo",
              device_code="synthetic", expires_in=100),

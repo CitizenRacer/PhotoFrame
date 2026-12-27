@@ -4,6 +4,8 @@
 
 ## Standalone ESPHome firmware (experimental)
 
+**Access prerequisite** — Google requires [Google Photos Partner Program acceptance](https://developers.google.com/photos/partner-program/overview) for the Ambient API. Check eligibility before configuring OAuth or buying hardware for this integration. In our live test, production OAuth succeeded but device registration returned HTTP 403 and directed us to the partner program. No live album or JPEG retrieval was possible. Publishing an OAuth app alone does not grant this access. The [original Home Assistant version](#original-home-assistant-version) uses a different, unofficial source.
+
 The [Seeed 7.09-inch XIAO kit](https://www.seeedstudio.com/XIAO-ePaper-DIY-Kit-7-09inch-Color-ePaper-Display-p-7074.html) connects directly to the [Google Photos Ambient API](https://developers.google.com/photos/ambient/guides/configure-your-app) over Wi-Fi. This version needs no shared album link, home server or VPN. The original Home Assistant option appears below. Keep the privacy rules below for both builds. **Never commit OAuth downloads, signing keys, setup credentials, tokens or settings images.**
 
 ### Google Auth Platform branding
@@ -12,7 +14,7 @@ Use **PhotoFrame** as the name and your monitored Google account for support. Th
 
 ### Prepare before the display arrives
 
-1. Enable Google Photos Ambient API in a personal project. In Google Auth Platform select External, add your account for testing and request only `https://www.googleapis.com/auth/photosambient.mediaitems`. Create a **TVs and Limited Input devices** client. Save the downloaded JSON outside this checkout.
+1. After partner acceptance, enable Google Photos Ambient API in the approved project. In Google Auth Platform select External, add your account for testing and request only `https://www.googleapis.com/auth/photosambient.mediaitems`. Create a **TVs and Limited Input devices** client. Save the downloaded JSON outside this checkout.
 2. In [Audience](https://console.cloud.google.com/auth/audience), select the correct project and check its publishing status. [External testing tokens expire after seven days](https://developers.google.com/identity/protocols/oauth2#expiration). For unattended use move to **In production** and authorize again. Google may require verification for public distribution. Publishing an OAuth app does not publish your album.
 3. From a clean checkout on your Mac or Linux computer, run the following commands. Keep the same signing identity for all builds.
 

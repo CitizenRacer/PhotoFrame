@@ -25,6 +25,10 @@ def call(method, url, **kwargs):
     data = response.json()
     if response.status_code != 200:
         error = data.get("error")
+        # Google can grant the OAuth scope but deny device creation separately.
+        if response.status_code == 403 and method == "POST" and url == API+"devices":
+            raise SystemExit("Google denied frame registration (403). Check Photos Partner "
+                             "Program acceptance for this project. OAuth approval alone is insufficient.")
         if error in ("authorization_pending", "slow_down"):
             return data
         raise SystemExit(f"Google returned HTTP {response.status_code}. Check API access, client type and consent.")
