@@ -1,0 +1,50 @@
+# Standalone Google Photos client. Keep the release numeric for OTA.
+substitutions:
+  release: "0.5.0"
+esphome:
+  name: ambient-frame
+  project:
+    name: citizenracer.photoframe
+    version: ${release}
+esp32:
+  board: seeed_xiao_esp32s3
+  flash_size: 16MB
+  partitions: ../firmware/partitions.csv
+  framework:
+    type: esp-idf
+    version: 5.5.2
+    advanced:
+      signed_ota_verification:
+        signing_key: signing.pem
+      enable_ota_downgrade_protection: true
+    sdkconfig_options:
+      CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP: "y"
+      CONFIG_LWIP_MAX_SOCKETS: "16"
+      CONFIG_LWIP_SO_RCVBUF: "y"
+      CONFIG_FREERTOS_TIMER_TASK_STACK_DEPTH: "4096"
+      CONFIG_ESP_TASK_WDT_TIMEOUT_S: "30"
+psram:
+  mode: octal
+  speed: 80MHz
+logger:
+  # UART0 shares the panel's control lines.
+  hardware_uart: USB_SERIAL_JTAG
+  level: INFO
+mdns:
+  disabled: true
+wifi:
+  enable_on_boot: false
+  reboot_timeout: 0s
+  ap:
+    ssid: PhotoFrame-Setup
+    password: replaced-before-radio-start
+    ap_timeout: 20s
+captive_portal:
+time:
+  - platform: sntp
+    timezone: America/Los_Angeles
+external_components:
+  - source:
+      type: local
+      path: components
+photoframe:

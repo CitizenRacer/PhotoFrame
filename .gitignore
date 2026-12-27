@@ -27,3 +27,14 @@
 !/firmware/main/*.h
 !/cache_test.c
 !/photoframe/CHANGELOG.md
+!/esphome/
+!/esphome/frame.yaml
+!/esphome/pair.py
+!/esphome/test_pair.py
+!/esphome/components/
+!/esphome/components/photoframe/
+!/esphome/components/photoframe/__init__.py
+!/esphome/components/photoframe/photoframe.cpp
+!/esphome/components/photoframe/photoframe.h
+!/esphome/components/photoframe/ink.h
+!/esphome/components/photoframe/decode.c
