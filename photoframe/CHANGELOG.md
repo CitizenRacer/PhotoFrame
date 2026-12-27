@@ -1,3 +1,7 @@
+## 0.5.5
+
+- Allow initial enrollment with a matching external P-384 key through authenticated ingress.
+
 ## 0.5.4
 
 - Generate ECDSA P-384 client keys and SHA-384 certificate requests. Existing installations retain their previous pairing until a matching certificate is installed. Firmware signing is unchanged.

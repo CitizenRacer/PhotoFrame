@@ -10,7 +10,7 @@ The primary photo source is the Home Assistant app. It keeps the Google Photos s
 
 For enrollment use **Cloudflare mTLS** in the app. Download the ECDSA P-384 certificate request, issue a Cloudflare client certificate for that request, allowlist its SHA-256 fingerprint on the photo hostname and paste only the public PEM certificate into the app. Use **Test secure delivery** to verify the tunnel from Home Assistant. Download the private USB pairing file on a trusted computer. The Home Assistant app uses only the dedicated photo service. Signed firmware updates are delivered separately via GitHub.
 
-**Certificate rotation** — App 0.5.4 generates a separate P-384 key on the server. Keep the old fingerprint allowed until the new certificate is installed and tested, then remove the old pin and revoke its certificate. Download a fresh pairing file and provision over USB. The SHA-256 fingerprint pin and RSA-3072 firmware signing key are independent of the client key curve.
+**Certificate rotation** — Before first P-384 enrollment, an administrator can also POST a matching unencrypted P-384 PEM `key` with `cert` and `csrf` to `certificate` through trusted HTTPS Supervisor ingress. The app rejects key imports after enrollment. Keep request bodies out of logs. The app (0.5.4 and later) generates a separate P-384 key on the server. Keep the old fingerprint allowed until the new certificate is installed and tested, then remove the old pin and revoke its certificate. Download a fresh pairing file and provision over USB. The SHA-256 fingerprint pin and RSA-3072 firmware signing key are independent of the client key curve.
 
 ### Prepare the frame
 

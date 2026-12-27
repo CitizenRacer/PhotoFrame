@@ -50,9 +50,21 @@ def csr(data):
     return request.public_bytes(ser.Encoding.PEM)
 
 
-def accept(data, pem, save):
+def accept(data, pem, save, imported=None):
     # Only a leaf certificate matching this installation can be paired.
     cert = x509.load_pem_x509_certificate(pem.encode())
+    # Only replace an unused staging key. The legacy pair remains live until
+    # the atomic certificate write, including if power fails between writes.
+    if imported:
+        if active(data) == "frame-p384":
+            raise ValueError("Already enrolled")
+        key = ser.load_pem_private_key(imported.encode(), None)
+        if not isinstance(key, ec.EllipticCurvePrivateKey) or not isinstance(key.curve, ec.SECP384R1):
+            raise ValueError("Expected P-384")
+        if cert.public_key() != key.public_key():
+            raise ValueError("Mismatched import")
+        save("frame-p384-key.pem", key.private_bytes(ser.Encoding.PEM, ser.PrivateFormat.PKCS8,
+                                                   ser.NoEncryption()).decode())
     if cert.public_key().public_numbers() != private(data).public_key().public_numbers():
         raise ValueError("Mismatched certificate")
     save("frame-p384-cert.pem", cert.public_bytes(ser.Encoding.PEM).decode())

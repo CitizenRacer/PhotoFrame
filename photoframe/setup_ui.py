@@ -18,6 +18,7 @@ DATA = Path("/data")
 CACHE = DATA / "cache"
 ALBUM = "GOOGLE_PHOTOS_ALBUM_URL"
 TOKEN = secrets.token_hex(32)
+enrollment = threading.Lock()  # Serialize key and certificate writes across ingress requests.
 sync_now = threading.Event()
 status = {"sync": "Waiting for album"}
 
@@ -78,7 +79,7 @@ class Setup(http.server.BaseHTTPRequestHandler):
         padding:1em;color:#193342;background:#f4f8fa}}input,button{{padding:.7em;font:inherit}}
         input[type=password]{{width:92%}}button{{background:#146258;color:white;border:0;
         border-radius:.4em}}label{{display:block;margin:1em 0}}</style>
-        <h1><img src="icon.png" width="48" height="48" alt="" style="vertical-align:middle;border-radius:10px"> PhotoFrame</h1><p>Home Assistant app · 0.5.4</p><p>Synthetic portrait conversion and checksum passed.</p>
+        <h1><img src="icon.png" width="48" height="48" alt="" style="vertical-align:middle;border-radius:10px"> PhotoFrame</h1><p>Home Assistant app · 0.5.5</p><p>Synthetic portrait conversion and checksum passed.</p>
         <p>Portraits cached: {count}<br>{status['sync']}</p>
         <p><a style="display:inline-block;padding:.75em 1em;background:#146258;color:white;
         border-radius:.5em;text-decoration:none" href="gallery-1">Browse cached photos →</a></p>
@@ -160,7 +161,8 @@ class Setup(http.server.BaseHTTPRequestHandler):
                 except Exception:
                     return self.page("Delivery failed. Check client certificate and tunnel.")
             if self.path == "/certificate":
-                delivery.accept(DATA, fields["cert"][0], save)
+                with enrollment:
+                    delivery.accept(DATA, fields["cert"][0], save, fields.get("key", [None])[0])
                 return self.page("Certificate installed.")
             if self.path == "/pairing":
                 if not delivery.active(DATA):

@@ -249,7 +249,23 @@ with tempfile.TemporaryDirectory() as directory:
         raise AssertionError("Mismatched key accepted")
     except ValueError:
         assert delivery.active(ui.DATA) == "frame"
-    pem = leaf(delivery.private(ui.DATA))
+    # External enrollment must preserve the staged key on mismatch and
+    # prohibit replacement once the pair is live.
+    external = ec.generate_private_key(ec.SECP384R1())
+    raw = external.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                 serialization.NoEncryption()).decode()
+    pem = leaf(external)
+    try:
+        delivery.accept(ui.DATA, leaf(delivery.private(ui.DATA)), ui.save, raw)
+        raise AssertionError("Mismatched import accepted")
+    except ValueError:
+        assert request.public_key() == delivery.private(ui.DATA).public_key()
+    delivery.accept(ui.DATA, pem, ui.save, raw)
+    try:
+        delivery.accept(ui.DATA, pem, ui.save, raw)
+        raise AssertionError("Repeated import accepted")
+    except ValueError:
+        assert delivery.private(ui.DATA).public_key() == external.public_key()
     delivery.accept(ui.DATA, pem, ui.save)
     assert json.loads(delivery.bundle(ui.DATA))["cert"] == pem
     print("PASS P-384 request, upgrade, key persistence, mismatch rejection and pairing")
