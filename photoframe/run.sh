@@ -8,13 +8,20 @@ mkdir -p /data/cache /data/tailscale /run/tailscale
 if [ -d /data/tailscale/tka ]; then
     echo "PhotoFrame: found existing Tailnet Lock directory at startup."
 fi
-tailscaled --tun=userspace-networking --state=/data/tailscaled.state \
-    --statedir=/data/tailscale --socket=/run/tailscale/tailscaled.sock --no-logs-no-support &
-daemon=$!
+# Existing enrollments keep working. New mTLS installs need no VPN.
 python -u /app/setup_ui.py &
 worker=$!
-# Terminate both processes together on Supervisor stop or a child failure.
-trap 'kill "$worker" "$daemon" 2>/dev/null || true' EXIT
+daemon=""
+trap 'kill "$worker" ${daemon:+"$daemon"} 2>/dev/null || true' EXIT
 trap 'exit 0' TERM INT
-while kill -0 "$daemon" && kill -0 "$worker"; do sleep 3; done
+while kill -0 "$worker" 2>/dev/null; do
+    if [ -n "$daemon" ]; then
+        kill -0 "$daemon" 2>/dev/null || exit 1
+    elif [ -e /data/enrolled ] || [ -e /data/login ] || [ -e /data/TS_AUTHKEY ] || [ -e /config/TS_AUTHKEY ]; then
+        tailscaled --tun=userspace-networking --state=/data/tailscaled.state \
+            --statedir=/data/tailscale --socket=/run/tailscale/tailscaled.sock --no-logs-no-support &
+        daemon=$!
+    fi
+    sleep 2
+done
 exit 1

@@ -30,7 +30,7 @@ KEY = "TS_AUTHKEY"
 TOKEN = secrets.token_hex(32)
 sync_now = threading.Event()
 enroll = threading.Event()
-status = {"sync": "Waiting for album", "vpn": "Waiting for a server key"}
+status = {"sync": "Waiting for album", "vpn": "Legacy Tailscale inactive"}
 
 
 def location(name):
@@ -152,7 +152,7 @@ class Setup(http.server.BaseHTTPRequestHandler):
         padding:1em;color:#193342;background:#f4f8fa}}input,button{{padding:.7em;font:inherit}}
         input[type=password]{{width:92%}}button{{background:#146258;color:white;border:0;
         border-radius:.4em}}label{{display:block;margin:1em 0}}</style>
-        <h1>PhotoFrame</h1><p>Home Assistant app · 0.5.0</p><p>Synthetic portrait conversion and checksum passed.</p>
+        <h1>PhotoFrame</h1><p>Home Assistant app · 0.5.1</p><p>Synthetic portrait conversion and checksum passed.</p>
         <p>Portraits cached: {count}<br>{status['sync']}<br>{status['vpn']}</p>
         <p><a style="display:inline-block;padding:.75em 1em;background:#146258;color:white;
         border-radius:.5em;text-decoration:none" href="gallery-1">Browse cached photos →</a></p>
@@ -162,10 +162,12 @@ class Setup(http.server.BaseHTTPRequestHandler):
         <form method="post" action="certificate"><input type="hidden" name="csrf" value="{TOKEN}">
         <textarea name="cert" placeholder="Cloudflare client certificate (PEM)" required></textarea>
         <button>Install certificate</button></form>
+        <form method="post" action="probe"><input type="hidden" name="csrf" value="{TOKEN}">
+        <button>Test secure delivery</button></form>
         <form method="post" action="pairing"><input type="hidden" name="csrf" value="{TOKEN}">
         <p>Keep the pairing file private. It contains the device key. Delete it after USB setup.</p>
         <button>Download USB pairing file</button></form></section>
-        <section><h2>Legacy Tailscale firmware</h2>
+        <details><summary>Legacy Tailscale firmware</summary>
         <p>Last reported version: {last}<br>Staged release: {release or "None"}</p>
         <p>Updates install on the next scheduled wake. Use a trusted PhotoFrame OTA .bin file.</p>
         <form method="post" enctype="multipart/form-data">
@@ -173,7 +175,7 @@ class Setup(http.server.BaseHTTPRequestHandler):
         <input type="file" name="firmware" accept=".bin" required>
         <button>Queue update</button></form>
         <form method="post"><input type="hidden" name="csrf" value="{TOKEN}">
-        <button name="cancel" value="yes">Clear staged release</button></form></section>
+        <button name="cancel" value="yes">Clear staged release</button></form></details>
         {login_link()}
         <strong>{note}</strong><form method="post" autocomplete="off">
         <input type="hidden" name="csrf" value="{TOKEN}">
@@ -248,6 +250,11 @@ class Setup(http.server.BaseHTTPRequestHandler):
             fields = parse_qs(self.rfile.read(size).decode(), max_num_fields=gallery.PAGE+3)
             if not secrets.compare_digest(fields["csrf"][0], TOKEN):
                 raise ValueError()
+            if self.path == "/probe":
+                try:
+                    return self.page(delivery.probe(DATA))
+                except Exception:
+                    return self.page("Delivery failed. Check client certificate and tunnel.")
             if self.path == "/certificate":
                 delivery.accept(DATA, fields["cert"][0], save)
                 return self.page("Certificate installed.")

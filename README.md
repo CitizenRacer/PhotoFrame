@@ -6,7 +6,7 @@
 
 The primary photo source is the Home Assistant app. It keeps the Google Photos shared link at home, synchronizes portraits hourly and renders the panel’s six colors. The dedicated tunnel origin serves only `GET /v1/current` and `GET /v1/next` on internal port 8100. Never route the tunnel to the management UI on 8099. Use Cloudflare mTLS with a non-revoked, pinned device certificate, plus the separate origin credential checked by the app. Keep the pairing download, backups and private keys out of Git. The gallery and exclusions remain available through Home Assistant ingress.
 
-For enrollment use **Cloudflare mTLS** in the app. Download the certificate request, issue a Cloudflare client certificate for that request, allowlist its SHA-256 fingerprint on the photo hostname and paste only the public PEM certificate into the app. Download the private USB pairing file on a trusted computer. The original Tailscale listener is independent and needs no enrollment for this transport.
+For enrollment use **Cloudflare mTLS** in the app. Download the certificate request, issue a Cloudflare client certificate for that request, allowlist its SHA-256 fingerprint on the photo hostname and paste only the public PEM certificate into the app. Use **Test secure delivery** to verify the tunnel from Home Assistant. Download the private USB pairing file on a trusted computer. The original Tailscale listener is independent and needs no enrollment for this transport.
 
 ## Standalone ESPHome firmware (experimental)
 

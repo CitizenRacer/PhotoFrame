@@ -1,3 +1,7 @@
+## 0.5.1
+
+- Verify the public mTLS route from Home Assistant without exporting credentials. Start the legacy daemon only when requested or previously enrolled.
+
 ## 0.5.0
 
 - Add a dedicated internal photo listener on 8100, with a separate origin credential. No host port is published.

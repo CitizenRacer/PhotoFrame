@@ -63,6 +63,7 @@ class Delivery(http.server.BaseHTTPRequestHandler):
     def reply(self, status, payload=b""):
         self.send_response(status)
         self.send_header("Cache-Control", "private, no-store, no-transform")
+        self.send_header("X-PhotoFrame", "1")
         self.send_header("Content-Type", "application/octet-stream")
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
@@ -83,3 +84,28 @@ class Delivery(http.server.BaseHTTPRequestHandler):
         except (OSError, ValueError):
             body = b""
         self.reply(200 if body else 503, body)
+
+
+def probe(data):
+    """Exercise the public host from HA. Only a safe status returns to ingress."""
+    import http.client
+    import ssl
+    import zlib
+    context = ssl.create_default_context()
+    context.load_cert_chain(data/"frame-cert.pem", data/"frame-key.pem")
+    client = http.client.HTTPSConnection("frame-api.koz2.net", context=context, timeout=25)
+    try:
+        secret = (data/"origin-key").read_text()
+        client.request("GET", "/v1/current", headers={"Authorization": "Bearer "+secret})
+        response = client.getresponse()
+        if response.status == 503 and response.getheader("X-PhotoFrame") == "1":
+            return "Authenticated. Waiting for a cached portrait."
+        if response.status != 200:
+            return f"Delivery check returned HTTP {response.status}."
+        raw = response.read(960013)
+        if (len(raw) != 960012 or raw[:8] != b"PF01"+(960000).to_bytes(4, "big")
+                or zlib.crc32(raw[12:]) != int.from_bytes(raw[8:12], "big")):
+            return "Invalid photo packet."
+        return "Authenticated. Portrait length and checksum passed."
+    finally:
+        client.close()
