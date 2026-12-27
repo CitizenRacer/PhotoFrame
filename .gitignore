@@ -38,3 +38,4 @@
 !/esphome/components/photoframe/photoframe.h
 !/esphome/components/photoframe/ink.h
 !/esphome/components/photoframe/decode.c
+!/esphome/test_ink.c

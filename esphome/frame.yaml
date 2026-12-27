@@ -1,6 +1,6 @@
 # Standalone Google Photos client. Keep the release numeric for OTA.
 substitutions:
-  release: "0.5.0"
+  release: "0.5.1"
 esphome:
   name: ambient-frame
   project:

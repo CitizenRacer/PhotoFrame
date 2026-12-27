@@ -13,7 +13,9 @@ The [Seeed 7.09-inch XIAO kit](https://www.seeedstudio.com/XIAO-ePaper-DIY-Kit-7
 
 Cold starts and KEY1 allow manual refresh. Timer wakes follow Seattle weekdays 09:00–17:00 inclusive. The frame samples up to 50 curated items, tries up to four portrait downloads, and requests cropped 1200×1600 JPEGs. The ROM decoder requires baseline JPEG. One spare is eligible for less than 55 minutes and consumed on fallback. Otherwise the last image remains on the panel. Flash bytes can remain until erased or replaced. No remote gallery is provided.
 
-**Validation status** — ESP32-S3 compile and synthetic pairing only. Live OAuth access, Wi-Fi, clock retention, panel colors, cache recovery and OTA still need bench tests. Do not rely on this firmware away from USB until those pass.
+**On-device dithering (0.5.1)** — Google crops the portrait. The ESP32-S3 converts it to six inks using Floyd–Steinberg error diffusion. It buffers up to 16 RGB rows and two rows of errors in 72,036 bytes of additional PSRAM. Errors carry across JPEG block boundaries. Run the synthetic full-frame test from the repository root with `cc -std=c11 -O2 esphome/test_ink.c -o /tmp/test_ink && /tmp/test_ink`.
+
+**Validation status** — ESP32-S3 build, signed image verification, synthetic pairing and full-frame dithering tests passed. Live OAuth access, Wi-Fi, clock retention, panel colors, cache recovery and OTA still need bench tests. Do not rely on this firmware away from USB until those pass.
 
 ## Original Home Assistant version
 
